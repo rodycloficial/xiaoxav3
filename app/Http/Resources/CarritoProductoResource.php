@@ -9,19 +9,22 @@ class CarritoProductoResource extends JsonResource
 {
     public function toArray($request)
     {
-        // ── Imágenes del producto: sacar de sus variantes
+        // Imágenes del producto: obtenerlas de sus variantes.
         $imagenes = [];
+
         if ($this->relationLoaded('variantes')) {
             foreach ($this->variantes as $variante) {
-                if ($variante->imagenes) {
-                    foreach ($variante->imagenes as $img) {
-                        $url = filter_var($img->imagen, FILTER_VALIDATE_URL)
-                            ? $img->imagen
-                            : url('/api/imagen/' . $img->imagen);
+                if (!$variante->relationLoaded('imagenes')) {
+                    continue;
+                }
 
-                        if (!in_array($url, $imagenes)) {
-                            $imagenes[] = $url;
-                        }
+                foreach ($variante->imagenes as $img) {
+                    $url = filter_var($img->imagen, FILTER_VALIDATE_URL)
+                        ? $img->imagen
+                        : url('/api/imagen/' . $img->imagen);
+
+                    if (!in_array($url, $imagenes)) {
+                        $imagenes[] = $url;
                     }
                 }
             }
@@ -29,8 +32,9 @@ class CarritoProductoResource extends JsonResource
 
         $imagenPrincipal = $imagenes[0] ?? null;
 
-        // ── Detalles: array de strings
+        // Detalles del producto.
         $detalles = $this->detalles ?? [];
+
         if (!is_array($detalles)) {
             $detalles = $detalles ? [$detalles] : [];
         }
@@ -38,7 +42,7 @@ class CarritoProductoResource extends JsonResource
         return [
             'id_producto'      => $this->id_producto,
             'titulo'           => $this->nombre_producto,
-            'detalles'         => $detalles,   // 👈 antes: descripcion
+            'detalles'         => $detalles,
 
             'precio'           => (float) $this->precio,
             'precio_oferta'    => $this->precio_oferta !== null
@@ -48,7 +52,7 @@ class CarritoProductoResource extends JsonResource
             'marca'            => $this->marca,
             'imagen_principal' => $imagenPrincipal,
             'imagenes'         => $imagenes,
-            'categoria'        => $this->categoria->nombre_categoria ?? null,
+            'categoria'        => $this->categoria?->nombre_categoria,
             'id_categoria'     => $this->id_categoria,
             'stock'            => (int) ($this->stock ?? 0),
             'disponible'       => (bool) $this->estado_producto,

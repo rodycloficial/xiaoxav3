@@ -25,17 +25,37 @@ class CheckoutController extends Controller
 
             foreach (session('carrito') as $idVariante => $item) {
                 \App\Models\DetalleCarrito::updateOrCreate(
-                    ['id_carrito' => $carrito->id_carrito, 'id_variante' => $idVariante],
-                    ['cantidad'   => $item['cantidad']]
+                    [
+                        'id_carrito' => $carrito->id_carrito,
+                        'id_variante' => $idVariante
+                    ],
+                    ['cantidad' => $item['cantidad']]
                 );
             }
 
             session()->forget('carrito');
         }
 
-        $carrito        = Carrito::with('detalles.variante.producto')
+        $carrito = Carrito::with('detalles.variante.producto')
             ->where('id_usuario', Auth::id())
             ->first();
+
+        if ($carrito) {
+            // El checkout solo recibe productos que todavía tienen stock.
+            $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
+                return $detalle->variante
+                    && $detalle->variante->producto
+                    && (int) $detalle->variante->stock > 0;
+            })->values();
+
+            $carrito->setRelation('detalles', $detallesDisponibles);
+        }
+
+        if (!$carrito || $carrito->detalles->isEmpty()) {
+            return redirect()->route('carrito.index')
+                ->with('error', 'No tienes productos disponibles para realizar la compra.');
+        }
+
         $tiposEntrega   = TipoEntrega::all();
         $tiposDocumento = TipoDocumento::all();
         $departamentos  = Departamento::orderBy('nombre_departamento')->get();
@@ -71,8 +91,8 @@ class CheckoutController extends Controller
                 'required',
                 'numeric',
                 function ($attribute, $value, $fail) use ($request) {
-                    $tipo = \App\Models\TipoDocumento::find($request->id_tipo_documento);
-                    
+                    $tipo = TipoDocumento::find($request->id_tipo_documento);
+
                     if ($tipo) {
                         $nombre = strtolower($tipo->nombre_tipo_documento);
                         $longitud = strlen($value);
@@ -85,7 +105,11 @@ class CheckoutController extends Controller
                             if ($longitud !== 11) {
                                 $fail('El documento debe tener 11 dígitos.');
                             }
-                        } elseif (str_contains($nombre, 'carnet') || str_contains($nombre, 'extranjería') || str_contains($nombre, 'ce')) {
+                        } elseif (
+                            str_contains($nombre, 'carnet') ||
+                            str_contains($nombre, 'extranjería') ||
+                            str_contains($nombre, 'ce')
+                        ) {
                             if ($longitud < 9 || $longitud > 12) {
                                 $fail('El documento debe tener entre 9 y 12 dígitos.');
                             }
@@ -109,41 +133,65 @@ class CheckoutController extends Controller
             'telefono.regex'            => 'El teléfono debe comenzar con 9 y tener 9 dígitos.',
         ]);
 
+        $carrito = Carrito::with('detalles.variante.producto')
+            ->where('id_usuario', Auth::id())
+            ->first();
+
+        if (!$carrito) {
+            return redirect()->route('carrito.index')
+                ->with('error', 'Tu carrito está vacío.');
+        }
+
+        // Excluir productos agotados o que ya no tengan una variante/producto válido.
+        $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
+            return $detalle->variante
+                && $detalle->variante->producto
+                && (int) $detalle->variante->stock > 0;
+        })->values();
+
+        if ($detallesDisponibles->isEmpty()) {
+            return redirect()->route('carrito.index')
+                ->with('error', 'No tienes productos disponibles para realizar la compra.');
+        }
+
+        // Si queda stock, pero no alcanza para la cantidad solicitada, se detiene la compra.
+        foreach ($detallesDisponibles as $detalle) {
+            if ($detalle->variante->stock < $detalle->cantidad) {
+                return redirect()->route('carrito.index')
+                    ->with(
+                        'error',
+                        'Stock insuficiente para: ' . $detalle->variante->producto->nombre_producto
+                    );
+            }
+        }
+
         $user = Auth::user();
         $user->id_tipo_documento = $request->id_tipo_documento;
         $user->numero_documento  = $request->numero_documento;
         $user->telefono          = $request->telefono;
         $user->save();
 
-        $carrito = Carrito::with('detalles.variante.producto')
-            ->where('id_usuario', Auth::id())
-            ->firstOrFail();
-
-        if ($carrito->detalles->isEmpty()) {
-            return back()->with('error', 'Tu carrito está vacío.');
-        }
-
-        foreach ($carrito->detalles as $detalle) {
-            if ($detalle->variante->stock < $detalle->cantidad) {
-                return back()->with('error',
-                    'Stock insuficiente para: ' . $detalle->variante->producto->nombre_producto
-                );
-            }
-        }
-
         $subtotal = 0;
-        $items    = [];
+        $items = [];
+        $itemsCheckout = [];
 
-        foreach ($carrito->detalles as $detalle) {
+        foreach ($detallesDisponibles as $detalle) {
             $producto = $detalle->variante->producto;
-            $precio   = $producto->precio_oferta ?? $producto->precio;
+            $precio = $producto->precio_oferta ?? $producto->precio;
+
             $subtotal += $precio * $detalle->cantidad;
 
             $items[] = [
-                "title"       => "Productos",
-                "quantity"    => (int) $detalle->cantidad,
-                "unit_price"  => (float) $precio,
-                "currency_id" => "PEN",
+                'title'       => 'Productos',
+                'quantity'    => (int) $detalle->cantidad,
+                'unit_price'  => (float) $precio,
+                'currency_id' => 'PEN',
+            ];
+
+            $itemsCheckout[] = [
+                'id_variante'     => $detalle->id_variante,
+                'cantidad'        => $detalle->cantidad,
+                'precio_unitario' => $precio,
             ];
         }
 
@@ -152,19 +200,14 @@ class CheckoutController extends Controller
         $referencia = 'CHK-' . Auth::id() . '-' . uniqid();
 
         $checkoutData = [
-            'id_usuario'        => Auth::id(),
-            'subtotal'          => $subtotal,
-            'total'             => $total,
-            'id_tipo_entrega'   => (int) $request->id_tipo_entrega,
-            'id_departamento'   => $request->id_departamento,
-            'id_provincia'      => $request->id_provincia,
-            'id_distrito'       => $request->id_distrito,
-            'items'             => collect($carrito->detalles)->map(fn($d) => [
-                'id_variante'     => $d->id_variante,
-                'cantidad'        => $d->cantidad,
-                'precio_unitario' => $d->variante->producto->precio_oferta
-                                     ?? $d->variante->producto->precio,
-            ])->toArray(),
+            'id_usuario'       => Auth::id(),
+            'subtotal'         => $subtotal,
+            'total'            => $total,
+            'id_tipo_entrega'  => (int) $request->id_tipo_entrega,
+            'id_departamento'  => $request->id_departamento,
+            'id_provincia'     => $request->id_provincia,
+            'id_distrito'      => $request->id_distrito,
+            'items'            => $itemsCheckout,
         ];
 
         Cache::put("checkout:{$referencia}", $checkoutData, now()->addHours(2));
@@ -173,21 +216,21 @@ class CheckoutController extends Controller
         $client = new PreferenceClient();
 
         $preferenceData = [
-            "items"              => $items,
-            "payer"              => [
-                "name"  => Auth::user()->nombres,
-                "email" => Auth::user()->correo,
+            'items'              => $items,
+            'payer'              => [
+                'name'  => Auth::user()->nombres,
+                'email' => Auth::user()->correo,
             ],
-            "back_urls"          => [
-                "success" => route('pago.exito'),
-                "failure" => route('pago.fallo'),
-                "pending" => route('pago.pendiente'),
+            'back_urls'          => [
+                'success' => route('pago.exito'),
+                'failure' => route('pago.fallo'),
+                'pending' => route('pago.pendiente'),
             ],
-            "notification_url"   => route('pago.webhook'),
-            "external_reference" => $referencia,
-            "payment_methods"    => [
-                "installments"         => 1,
-                "default_installments" => 1,
+            'notification_url'   => route('pago.webhook'),
+            'external_reference' => $referencia,
+            'payment_methods'    => [
+                'installments'         => 1,
+                'default_installments' => 1,
             ],
         ];
 
@@ -198,6 +241,8 @@ class CheckoutController extends Controller
         try {
             $preference = $client->create($preferenceData);
         } catch (\MercadoPago\Exceptions\MPApiException $e) {
+            Cache::forget("checkout:{$referencia}");
+
             dd([
                 'mensaje'   => $e->getMessage(),
                 'respuesta' => $e->getApiResponse()->getContent(),

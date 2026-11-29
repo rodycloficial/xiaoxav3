@@ -14,6 +14,7 @@ class CarritoController extends Controller
     private function obtenerImagen($variante)
     {
         $primeraImagen = $variante->imagenes->first();
+
         if ($primeraImagen && !empty($primeraImagen->imagen)) {
             return $primeraImagen->imagen;
         }
@@ -37,9 +38,11 @@ class CarritoController extends Controller
         if (!$producto->precio_oferta || $producto->precio_oferta <= 0) {
             return null;
         }
+
         if (!$producto->precio || $producto->precio <= 0) {
             return null;
         }
+
         return round((1 - ($producto->precio_oferta / $producto->precio)) * 100);
     }
 
@@ -50,7 +53,7 @@ class CarritoController extends Controller
         }
 
         $id_variante = $request->id_variante;
-        $cantidad    = max(1, (int) ($request->cantidad ?? 1));
+        $cantidad = max(1, (int) ($request->cantidad ?? 1));
 
         $variante = ProductoVariante::with(['producto', 'imagenes'])->findOrFail($id_variante);
 
@@ -96,34 +99,58 @@ class CarritoController extends Controller
         $items = [];
         $total = 0;
 
-        $carrito = Carrito::with(['detalles.variante.producto', 'detalles.variante.imagenes'])
+        $carrito = Carrito::with([
+                'detalles.variante.producto',
+                'detalles.variante.imagenes'
+            ])
             ->where('id_usuario', Auth::id())
             ->first();
 
         if ($carrito) {
             foreach ($carrito->detalles as $detalle) {
-
                 $variante = $detalle->variante;
+
+                if (!$variante || !$variante->producto) {
+                    continue;
+                }
+
                 $producto = $variante->producto;
+                $disponible = (int) $variante->stock > 0;
 
                 $items[$detalle->id_variante] = [
-                    "id_variante"   => $detalle->id_variante,
-                    "id_producto"   => $producto->id_producto,
-                    "nombre"        => $producto->nombre_producto,
-                    "cantidad"      => $detalle->cantidad,
-                    "precio"        => $producto->precio_oferta ?? $producto->precio,
-                    "precio_normal" => $producto->precio,
-                    "precio_oferta" => $producto->precio_oferta,
-                    "descuento"     => $this->obtenerDescuento($producto),
-                    "imagen"        => $this->obtenerImagen($variante),
-                    "talla"         => $variante->talla,
-                    "color"         => $variante->color,
-                    "stock"         => $variante->stock,
+                    'id_variante'   => $detalle->id_variante,
+                    'id_producto'   => $producto->id_producto,
+                    'nombre'        => $producto->nombre_producto,
+                    'cantidad'      => $detalle->cantidad,
+                    'precio'        => $producto->precio_oferta ?? $producto->precio,
+                    'precio_normal' => $producto->precio,
+                    'precio_oferta' => $producto->precio_oferta,
+                    'descuento'     => $this->obtenerDescuento($producto),
+                    'imagen'        => $this->obtenerImagen($variante),
+                    'talla'         => $variante->talla,
+                    'color'         => $variante->color,
+                    'stock'         => $variante->stock,
+                    'disponible'    => $disponible,
                 ];
 
-                $total += $items[$detalle->id_variante]['precio'] * $detalle->cantidad;
+                // Solo los productos disponibles se consideran en el total.
+                if ($disponible) {
+                    $total += $items[$detalle->id_variante]['precio'] * $detalle->cantidad;
+                }
             }
         }
+
+        // Primero los productos disponibles y después los agotados.
+        uasort($items, function ($a, $b) {
+            $aDisponible = $a['disponible'];
+            $bDisponible = $b['disponible'];
+
+            if ($aDisponible === $bDisponible) {
+                return 0;
+            }
+
+            return $aDisponible ? -1 : 1;
+        });
 
         return view('carrito.index', compact('items', 'total'));
     }
@@ -135,9 +162,9 @@ class CarritoController extends Controller
         }
 
         $variante = ProductoVariante::findOrFail($id_variante);
-        $carrito  = Carrito::where('id_usuario', Auth::id())->first();
+        $carrito = Carrito::where('id_usuario', Auth::id())->first();
 
-        if ($carrito) {
+        if ($carrito && $variante->stock > 0) {
             $detalle = DetalleCarrito::where('id_carrito', $carrito->id_carrito)
                 ->where('id_variante', $id_variante)
                 ->first();
