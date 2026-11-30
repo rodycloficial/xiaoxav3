@@ -1,6 +1,6 @@
 
 @extends('layouts.app')
-
+@section('ocultar-footer', '1')
 @section('title', 'Mi bolsa - Xiaoxa')
 
 @section('content')
@@ -168,7 +168,7 @@
 
                         </div>
 
-                        {{-- PRECIO: UNA SOLA FILA, CENTRADO VERTICALMENTE --}}
+                        {{-- PRECIO --}}
                         <div class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center justify-end gap-1.5 sm:gap-2 whitespace-nowrap cursor-default select-none">
 
                             @if(!empty($detalles['precio_oferta']))
@@ -195,7 +195,7 @@
 
                         </div>
 
-                        {{-- ELIMINAR: ALINEADO A LA DERECHA CON EL PRECIO --}}
+                        {{-- ELIMINAR --}}
                         <button type="button"
                                 onclick="eliminarProducto('{{ $id }}', this.closest('[data-item-wrapper]').querySelector('[data-item-id]'))"
                                 class="absolute right-3 sm:right-4 bottom-3 text-sm text-red-500 font-medium hover:text-red-600 transition-colors shrink-0">
@@ -237,8 +237,9 @@
                         </button>
                     @endif
 
+                    {{-- Seguir comprando: se conserva en móvil --}}
                     <a href="{{ route('home') }}"
-                       class="flex mt-6 items-center justify-center gap-2 w-full sm:w-auto mx-auto text-gray-800 text-sm font-semibold transition-all hover:text-gray-600">
+                       class="md:hidden flex mt-6 items-center justify-center gap-2 w-full sm:w-auto mx-auto text-gray-800 text-sm font-semibold transition-all hover:text-gray-600">
                         <x-heroicon-o-arrow-left class="w-4 h-4" />
                         Seguir comprando
                     </a>

@@ -29,12 +29,14 @@ Route::get('/producto/{id}', [HomeController::class, 'show'])->name('producto.sh
 Route::get('/api/provincias/{id_departamento}', [CheckoutController::class, 'getProvincias']);
 Route::get('/api/distritos/{id_provincia}', [CheckoutController::class, 'getDistritos']);
 
+// El carrito puede visualizarse sin iniciar sesión.
+Route::get('/carrito', [CarritoController::class, 'index'])->name('carrito.index');
+
 Route::middleware('auth')->group(function () {
-    Route::get('/carrito',                   [CarritoController::class, 'index'])->name('carrito.index');
-    Route::post('/carrito/add/{id}',         [CarritoController::class, 'add'])->name('carrito.add');
-    Route::get('/carrito/aumentar/{id}',     [CarritoController::class, 'aumentar'])->name('carrito.aumentar');
-    Route::get('/carrito/disminuir/{id}',    [CarritoController::class, 'disminuir'])->name('carrito.disminuir');
-    Route::get('/carrito/eliminar/{id}',     [CarritoController::class, 'eliminar'])->name('carrito.eliminar');
+    Route::post('/carrito/add/{id}', [CarritoController::class, 'add'])->name('carrito.add');
+    Route::get('/carrito/aumentar/{id}', [CarritoController::class, 'aumentar'])->name('carrito.aumentar');
+    Route::get('/carrito/disminuir/{id}', [CarritoController::class, 'disminuir'])->name('carrito.disminuir');
+    Route::get('/carrito/eliminar/{id}', [CarritoController::class, 'eliminar'])->name('carrito.eliminar');
 });
 
 Route::post('/pago/webhook', [PagoController::class, 'webhook'])->name('pago.webhook');
@@ -49,25 +51,25 @@ Route::get('/logout-redirect', function () {
 
 Route::middleware(['auth', 'verified'])->group(function () {
 
-    Route::get('/finalizar-compra',            [CheckoutController::class, 'index'])->name('checkout.index');
+    Route::get('/finalizar-compra', [CheckoutController::class, 'index'])->name('checkout.index');
     Route::post('/finalizar-compra/confirmar', [CheckoutController::class, 'confirmar'])->name('checkout.confirmar');
 
     Route::put('/usuario/actualizar', [UsuarioController::class, 'actualizar'])->name('usuario.actualizar');
 
     Route::prefix('perfil')->name('perfil.')->group(function () {
-        Route::get('/',          [PerfilController::class, 'index'])->name('index');
-        Route::get('/editar',    [PerfilController::class, 'edit'])->name('edit');
-        Route::put('/update',    [PerfilController::class, 'update'])->name('update');
-        Route::put('/email',     [PerfilController::class, 'updateEmail'])->name('update-email');
-        Route::put('/password',  [PerfilController::class, 'updatePassword'])->name('update-password');
-        Route::delete('/',       [PerfilController::class, 'destroy'])->name('destroy');
+        Route::get('/', [PerfilController::class, 'index'])->name('index');
+        Route::get('/editar', [PerfilController::class, 'edit'])->name('edit');
+        Route::put('/update', [PerfilController::class, 'update'])->name('update');
+        Route::put('/email', [PerfilController::class, 'updateEmail'])->name('update-email');
+        Route::put('/password', [PerfilController::class, 'updatePassword'])->name('update-password');
+        Route::delete('/', [PerfilController::class, 'destroy'])->name('destroy');
 
         Route::get('/pedidos/{id}/descargar', [PedidoUsuarioController::class, 'descargarArchivo'])
             ->name('pedidos.descargar');
     });
 
-    Route::get('/pago/exito',     [PagoController::class, 'exito'])->name('pago.exito');
-    Route::get('/pago/fallo',     [PagoController::class, 'fallo'])->name('pago.fallo');
+    Route::get('/pago/exito', [PagoController::class, 'exito'])->name('pago.exito');
+    Route::get('/pago/fallo', [PagoController::class, 'fallo'])->name('pago.fallo');
     Route::get('/pago/pendiente', [PagoController::class, 'pendiente'])->name('pago.pendiente');
 });
 
@@ -81,16 +83,16 @@ Route::middleware(['auth', 'verified', 'role:1'])
         Route::resource('productos', ProductoController::class)->except(['show']);
         Route::resource('categorias', CategoriaController::class)->except(['show']);
 
-        Route::get('pedidos',                  [PedidoController::class, 'index'])->name('pedidos.index');
-        Route::get('pedidos/{id}',             [PedidoController::class, 'show'])->name('pedidos.show');
-        Route::put('pedidos/{id}',             [PedidoController::class, 'update'])->name('pedidos.update');
-        Route::get('pedidos/{id}/descargar',   [PedidoController::class, 'descargarArchivo'])->name('pedidos.descargar');
+        Route::get('pedidos', [PedidoController::class, 'index'])->name('pedidos.index');
+        Route::get('pedidos/{id}', [PedidoController::class, 'show'])->name('pedidos.show');
+        Route::put('pedidos/{id}', [PedidoController::class, 'update'])->name('pedidos.update');
+        Route::get('pedidos/{id}/descargar', [PedidoController::class, 'descargarArchivo'])->name('pedidos.descargar');
 
         Route::resource('banners', BannerController::class)->except(['show']);
         Route::resource('cupones', CuponController::class)->except(['show']);
         Route::patch('cupones/{cupon}/toggle', [CuponController::class, 'toggle'])->name('cupones.toggle');
 
-        Route::get('ventas',  [VentaController::class, 'index'])->name('ventas.index');
+        Route::get('ventas', [VentaController::class, 'index'])->name('ventas.index');
         Route::post('ventas', [VentaController::class, 'store'])->name('ventas.store');
     });
 

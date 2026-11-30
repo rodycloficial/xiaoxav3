@@ -92,50 +92,48 @@ class CarritoController extends Controller
 
     public function index()
     {
-        if (!Auth::check()) {
-            return redirect()->route('login');
-        }
-
         $items = [];
         $total = 0;
 
-        $carrito = Carrito::with([
-                'detalles.variante.producto',
-                'detalles.variante.imagenes'
-            ])
-            ->where('id_usuario', Auth::id())
-            ->first();
+        if (Auth::check()) {
+            $carrito = Carrito::with([
+                    'detalles.variante.producto',
+                    'detalles.variante.imagenes'
+                ])
+                ->where('id_usuario', Auth::id())
+                ->first();
 
-        if ($carrito) {
-            foreach ($carrito->detalles as $detalle) {
-                $variante = $detalle->variante;
+            if ($carrito) {
+                foreach ($carrito->detalles as $detalle) {
+                    $variante = $detalle->variante;
 
-                if (!$variante || !$variante->producto) {
-                    continue;
-                }
+                    if (!$variante || !$variante->producto) {
+                        continue;
+                    }
 
-                $producto = $variante->producto;
-                $disponible = (int) $variante->stock > 0;
+                    $producto = $variante->producto;
+                    $disponible = (int) $variante->stock > 0;
 
-                $items[$detalle->id_variante] = [
-                    'id_variante'   => $detalle->id_variante,
-                    'id_producto'   => $producto->id_producto,
-                    'nombre'        => $producto->nombre_producto,
-                    'cantidad'      => $detalle->cantidad,
-                    'precio'        => $producto->precio_oferta ?? $producto->precio,
-                    'precio_normal' => $producto->precio,
-                    'precio_oferta' => $producto->precio_oferta,
-                    'descuento'     => $this->obtenerDescuento($producto),
-                    'imagen'        => $this->obtenerImagen($variante),
-                    'talla'         => $variante->talla,
-                    'color'         => $variante->color,
-                    'stock'         => $variante->stock,
-                    'disponible'    => $disponible,
-                ];
+                    $items[$detalle->id_variante] = [
+                        'id_variante'   => $detalle->id_variante,
+                        'id_producto'   => $producto->id_producto,
+                        'nombre'        => $producto->nombre_producto,
+                        'cantidad'      => $detalle->cantidad,
+                        'precio'        => $producto->precio_oferta ?? $producto->precio,
+                        'precio_normal' => $producto->precio,
+                        'precio_oferta' => $producto->precio_oferta,
+                        'descuento'     => $this->obtenerDescuento($producto),
+                        'imagen'        => $this->obtenerImagen($variante),
+                        'talla'         => $variante->talla,
+                        'color'         => $variante->color,
+                        'stock'         => $variante->stock,
+                        'disponible'    => $disponible,
+                    ];
 
-                // Solo los productos disponibles se consideran en el total.
-                if ($disponible) {
-                    $total += $items[$detalle->id_variante]['precio'] * $detalle->cantidad;
+                    // Solo los productos disponibles se consideran en el total.
+                    if ($disponible) {
+                        $total += $items[$detalle->id_variante]['precio'] * $detalle->cantidad;
+                    }
                 }
             }
         }

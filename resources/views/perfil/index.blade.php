@@ -1,5 +1,5 @@
 @extends('layouts.app')
-
+@section('ocultar-footer', '1')
 @section('title', 'Mi cuenta - Xiaoxa')
 
 @section('content')
@@ -43,62 +43,64 @@
         {{-- GRID ORIGINAL: 1/3 IZQUIERDA + 2/3 DERECHA --}}
         <div class="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-16">
 
-            {{-- CARD IZQUIERDA (Oculta en móvil, visible en Web) --}}
-            <div class="hidden md:flex md:col-span-1 bg-[#f1f1f1] border border-gray-300 rounded-lg p-4 h-[430px] flex-col w-full max-w-[260px]">
+            {{-- COLUMNA IZQUIERDA: SALUDO Y MENÚ --}}
+            <div class="hidden md:flex md:col-span-1 flex-col w-full max-w-[260px]">
 
-                <div class="flex items-center gap-3 pb-4 mb-3 border-b border-gray-300">
-                    <div class="w-10 h-10 rounded-full bg-black flex items-center justify-center text-white text-sm font-bold shrink-0">
-                        {{ strtoupper(substr(auth()->user()->nombres, 0, 1)) }}
-                    </div>
-                    <span class="text-sm text-black font-normal truncate">
-                        {{ auth()->user()->nombres }} {{ auth()->user()->apellidos }}
-                    </span>
+                {{-- SALUDO --}}
+                <div class="h-[48px] mb-3 flex items-center">
+                    <p class="text-2xl font-normal text-gray-800 tracking-tight">
+                        Hola, <span class="font-bold text-black">{{ auth()->user()->nombres }}</span>
+                    </p>
                 </div>
 
-                <nav class="space-y-1">
+                {{-- CARD IZQUIERDA --}}
+                <div class="bg-[#f1f1f1] border border-gray-300 rounded-lg p-4 h-[430px] flex flex-col w-full">
 
-                    <a href="#"
-                        @click.prevent="seccion = 'info'"
-                        :class="seccion === 'info' ? 'bg-gray-300 text-black' : 'text-black hover:bg-gray-200'"
-                        class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
-                        <x-heroicon-o-user class="w-5 h-5 shrink-0" />
-                        <span class="text-sm">Información de cuenta</span>
-                    </a>
+                    {{-- MENÚ LATERAL --}}
+                    <nav class="space-y-1">
 
-                    <a href="#"
-                        @click.prevent="seccion = 'editar'"
-                        :class="seccion === 'editar' ? 'bg-gray-300 text-black' : 'text-black hover:bg-gray-200'"
-                        class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
-                        <x-heroicon-o-pencil-square class="w-5 h-5 shrink-0" />
-                        <span class="text-sm">Editar mis datos</span>
-                    </a>
+                        <a href="#"
+                            @click.prevent="seccion = 'info'"
+                            :class="seccion === 'info' ? 'bg-gray-900 text-white shadow-md' : 'text-black hover:bg-gray-200'"
+                            class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
+                            <x-heroicon-o-user class="w-5 h-5 shrink-0" />
+                            <span class="text-sm">Información de cuenta</span>
+                        </a>
 
-                    <a href="#"
-                        @click.prevent="seccion = 'pedidos'"
-                        :class="seccion === 'pedidos' ? 'bg-gray-300 text-black' : 'text-black hover:bg-gray-200'"
-                        class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
-                        <x-heroicon-o-shopping-bag class="w-5 h-5 shrink-0" />
-                        <span class="text-sm">Mis pedidos</span>
-                    </a>
+                        <a href="#"
+                            @click.prevent="seccion = 'editar'"
+                            :class="seccion === 'editar' ? 'bg-gray-900 text-white shadow-md' : 'text-black hover:bg-gray-200'"
+                            class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
+                            <x-heroicon-o-pencil-square class="w-5 h-5 shrink-0" />
+                            <span class="text-sm">Editar mis datos</span>
+                        </a>
 
-                </nav>
+                        <a href="#"
+                            @click.prevent="seccion = 'pedidos'"
+                            :class="seccion === 'pedidos' ? 'bg-gray-900 text-white shadow-md' : 'text-black hover:bg-gray-200'"
+                            class="flex items-center gap-3 px-3 py-2.5 rounded-md transition">
+                            <x-heroicon-o-shopping-bag class="w-5 h-5 shrink-0" />
+                            <span class="text-sm">Mis pedidos</span>
+                        </a>
 
-                {{-- Botón Cerrar sesión Web (Sin ícono) --}}
-                <form method="POST" action="{{ route('logout') }}" class="mt-auto pt-4">
-                    @csrf
-                    <button type="submit" class="flex items-center justify-center px-3 py-2 text-black hover:bg-gray-200 rounded-md transition w-full">
-                        <span class="text-xs uppercase tracking-wider">Cerrar sesión</span>
-                    </button>
-                </form>
+                    </nav>
 
+                    {{-- Botón Cerrar sesión Web --}}
+                    <form method="POST" action="{{ route('logout') }}" class="mt-auto pt-4">
+                        @csrf
+                        <button type="submit" class="flex items-center justify-start gap-3 px-3 py-2 text-black rounded-md w-full">
+                            <x-heroicon-o-arrow-right-start-on-rectangle class="w-5 h-5 shrink-0" />
+                            <span class="text-sm tracking-wider">Cerrar sesión</span>
+                        </button>
+                    </form>
+
+                </div>
             </div>
 
-            {{-- CARD DERECHA (Contenido) --}}
-            {{-- En móvil se deja sin padding externo (py-6), en web mantiene su padding --}}
-            <div class="md:col-span-2 bg-[#f1f1f1] border border-gray-300 rounded-lg md:pl-10 md:pr-0 py-6 md:py-0 md:h-[430px] flex flex-col overflow-hidden">
+            {{-- CARD DERECHA (Contenido): ALINEADA CON LA CARD IZQUIERDA --}}
+            <div class="md:col-span-2 md:mt-[60px] bg-[#f1f1f1] border border-gray-300 rounded-lg md:pl-10 md:pr-0 py-6 md:py-0 md:h-[430px] flex flex-col overflow-hidden">
 
                 {{-- ============ INFO CUENTA ============ --}}
-                {{-- Se aplica px-6 (padding a los lados) en móvil para que respire igual que el detalle --}}
                 <div x-show="seccion === 'info'" class="w-full md:overflow-y-auto flex-1 md:pr-10 md:pt-7 px-6 md:px-0 pb-6 md:pb-10">
 
                     <div class="pb-3 mb-6 border-b border-gray-300">
@@ -112,42 +114,42 @@
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Nombres</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->nombres }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none cursor-default">
                             </div>
 
                             <div>
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Apellidos</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->apellidos }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none cursor-default">
                             </div>
 
                             <div>
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Teléfono</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->telefono ?? 'No registrado' }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->telefono ? 'text-black' : 'text-gray-400' }} focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->telefono ? 'text-black' : 'text-gray-400' }} focus:outline-none cursor-default">
                             </div>
 
                             <div>
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Correo electrónico</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->correo }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none cursor-default">
                             </div>
 
                             <div>
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Tipo de documento</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->tipoDocumento->nombre_tipo_documento ?? 'No registrado' }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->tipoDocumento ? 'text-black' : 'text-gray-400' }} focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->tipoDocumento ? 'text-black' : 'text-gray-400' }} focus:outline-none cursor-default">
                             </div>
 
                             <div>
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Número de documento</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->numero_documento ?? 'No registrado' }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->numero_documento ? 'text-black' : 'text-gray-400' }} focus:outline-none">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->numero_documento ? 'text-black' : 'text-gray-400' }} focus:outline-none cursor-default">
                             </div>
 
                         </div>
@@ -171,7 +173,7 @@
                                 <div>
                                     <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Nombres</label>
                                     <div class="relative">
-                                        <input type="text" name="nombres" 
+                                        <input type="text" name="nombres"
                                             value="{{ old('nombres', auth()->user()->nombres) }}"
                                             maxlength="50"
                                             oninput="this.value = this.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ\s]/g, '')"
@@ -186,7 +188,7 @@
                                 <div>
                                     <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Apellidos</label>
                                     <div class="relative">
-                                        <input type="text" name="apellidos" 
+                                        <input type="text" name="apellidos"
                                             value="{{ old('apellidos', auth()->user()->apellidos) }}"
                                             maxlength="50"
                                             oninput="this.value = this.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ\s]/g, '')"
@@ -371,7 +373,7 @@
                                                         <th class="w-[17%] text-center px-2 py-3 text-[12px] text-black">Cantidad</th>
                                                         <th class="w-[20%] text-right px-3 md:px-5 py-3 text-[12px] text-black">Subtotal</th>
                                                     </tr>
-                                                </thead>         
+                                                </thead>
                                                 <tbody>
                                                     @foreach($pedido->detalles as $detalle)
                                                         <tr class="border-b border-gray-100 last:border-0">
@@ -512,7 +514,7 @@
 
         </div>
 
-        {{-- CERRAR SESIÓN MÓVIL (Estilo tarjeta blanca con botón negro) --}}
+        {{-- CERRAR SESIÓN MÓVIL (Sin cambios) --}}
         <div class="md:hidden mt-8 flex justify-center">
             <form method="POST" action="{{ route('logout') }}" class="w-full">
                 @csrf

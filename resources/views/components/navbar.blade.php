@@ -19,7 +19,6 @@
 >
     <div class="bg-white">
         <div class="w-full px-4 sm:px-8">
-            {{-- Contenedor principal con posición relativa para centrar el logo absoluto en móvil --}}
             <div class="relative flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] h-16 sm:h-20">
 
                 {{-- Bloque Izquierdo --}}
@@ -38,14 +37,14 @@
                             >
                         </div>
 
-                        {{-- Lupa Móvil (Alineada a la izquierda) --}}
+                        {{-- Lupa Móvil --}}
                         <button @click="searchOpen = !searchOpen" class="lg:hidden p-1" aria-label="Buscar">
                             <x-heroicon-o-magnifying-glass x-show="!searchOpen" x-cloak class="h-6 w-6 sm:h-7 sm:w-7 text-black" />
                         </button>
                     @endif
                 </div>
 
-                {{-- Logo (Centrado en móvil con absolute, centrado en PC con grid) --}}
+                {{-- Logo --}}
                 <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 lg:static lg:translate-x-0 lg:translate-y-0 flex items-center justify-center">
                     <a href="{{ url('/') }}">
                         <img src="{{ asset('images/logo.jpeg') }}" alt="Xiaoxa" class="h-10 sm:h-14 w-auto">
@@ -54,9 +53,18 @@
 
                 {{-- Bloque Derecho --}}
                 <div class="flex items-center justify-end gap-0.5 sm:gap-1 min-w-0">
+
                     @if(!$sinAcciones)
+
                         @if($modoCarrito)
-                            {{-- Botón "Seguir comprando" eliminado --}}
+                            {{-- Seguir comprando: solo escritorio --}}
+                            @if(request()->routeIs('carrito.*') || request()->routeIs('checkout.*') || request()->routeIs('pago.*'))
+                                <a href="{{ route('home') }}"
+                                class="hidden md:flex items-center gap-2 ml-auto text-sm lg:text-base font-medium text-gray-800 hover:text-gray-500 transition-colors whitespace-nowrap">
+                                    <x-heroicon-o-shopping-bag class="w-5 h-5 lg:w-6 lg:h-6" />
+                                    Seguir comprando
+                                </a>
+                            @endif
                         @else
                             @auth
                                 @if(auth()->user()->hasVerifiedEmail())
@@ -69,6 +77,7 @@
                                     </a>
                                 @endif
                             @endauth
+
                             @guest
                                 <a href="{{ route('login') }}" class="p-1" title="Iniciar sesión">
                                     <x-heroicon-o-user class="h-6 w-6 sm:h-7 sm:w-7 text-black" />
@@ -239,7 +248,6 @@
                         placeholder="Buscar productos..."
                         class="w-full bg-transparent focus:outline-none text-black placeholder-black text-base py-1"
                     >
-                    {{-- La X ahora va dentro del input, a la derecha --}}
                     <button @click="searchOpen = false" class="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-black hover:text-gray-600">
                         <x-heroicon-o-x-mark class="w-5 h-5" />
                     </button>

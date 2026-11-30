@@ -1,5 +1,5 @@
 @extends('layouts.app')
-
+@section('ocultar-footer', '1')
 @section('title', 'Datos de compra - Xiaoxa')
 
 @section('content')
@@ -91,14 +91,14 @@
 
         <div>
             <h2 class="text-base font-normal text-gray-700 mb-5">Datos de entrega</h2>
-            <div class="flex flex-wrap items-center gap-x-8 gap-y-3 mb-6 text-sm text-gray-700">
-                <label class="flex items-center gap-2 cursor-pointer">
-                    <input type="radio" name="tipo_entrega" value="2" x-model.number="tipoEntrega" @change="limpiarUbigeo()" class="w-4 h-4 cursor-pointer" style="accent-color: #111827;">
-                    <span>Envío a provincia</span>
-                </label>
+            <div class="flex flex-col items-start gap-y-3 mb-6 text-sm text-gray-700">
                 <label class="flex items-center gap-2 cursor-pointer">
                     <input type="radio" name="tipo_entrega" value="1" x-model.number="tipoEntrega" @change="limpiarUbigeo()" class="w-4 h-4 cursor-pointer" style="accent-color: #111827;">
                     <span>Retiro en tienda</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" name="tipo_entrega" value="2" x-model.number="tipoEntrega" @change="limpiarUbigeo()" class="w-4 h-4 cursor-pointer" style="accent-color: #111827;">
+                    <span>Envío a provincia</span>
                 </label>
             </div>
 
@@ -182,8 +182,10 @@
             </button>
         </div>
 
-        {{-- Botón Seguir Comprando SOLO EN MÓVIL, fuera del contenedor gris --}}
-        <a href="{{ route('home') }}" class="flex sm:hidden mt-4 items-center justify-center w-full bg-white border border-gray-300 text-gray-800 rounded-full py-4 px-8 text-[14px] font-semibold transition-all uppercase hover:bg-gray-50">
+        {{-- Botón Seguir Comprando SOLO EN MÓVIL --}}
+        <a href="{{ route('home') }}"
+        class="sm:hidden flex mt-6 items-center justify-center gap-2 w-full text-gray-800 text-sm font-semibold transition-all hover:text-gray-600">
+            <x-heroicon-o-arrow-left class="w-4 h-4" />
             Seguir comprando
         </a>
     </div>
