@@ -77,9 +77,22 @@
 
                             @php
                                 $totalItems = 0;
+
                                 if (Auth::check() && Auth::user()->hasVerifiedEmail()) {
                                     $carrito = \App\Models\Carrito::where('id_usuario', Auth::id())->first();
-                                    $totalItems = $carrito ? $carrito->detalles()->sum('cantidad') : 0;
+
+                                    if ($carrito) {
+                                        $totalItems = \Illuminate\Support\Facades\DB::table('detalle_carrito')
+                                            ->join(
+                                                'producto_variante',
+                                                'detalle_carrito.id_variante',
+                                                '=',
+                                                'producto_variante.id_variante'
+                                            )
+                                            ->where('detalle_carrito.id_carrito', $carrito->id_carrito)
+                                            ->where('producto_variante.stock', '>', 0)
+                                            ->sum('detalle_carrito.cantidad');
+                                    }
                                 }
                             @endphp
 

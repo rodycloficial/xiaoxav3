@@ -25,6 +25,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::get('/tipos-documento', [TipoDocumentoController::class, 'index']);
 
+// Ubicaciones para el checkout.
+Route::get('/departamentos', [CheckoutApiController::class, 'departamentos']);
+Route::get('/provincias/{id_departamento}', [CheckoutApiController::class, 'provincias']);
+Route::get('/distritos/{id_provincia}', [CheckoutApiController::class, 'distritos']);
+
 Route::prefix('favoritos')->group(function () {
     Route::get('/', [FavoritoController::class, 'obtener']);
     Route::post('/agregar', [FavoritoController::class, 'agregar']);

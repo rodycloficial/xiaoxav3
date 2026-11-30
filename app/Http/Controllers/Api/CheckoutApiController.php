@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Carrito;
 use App\Models\Cupon;
+use App\Models\Departamento;
+use App\Models\Provincia;
+use App\Models\Distrito;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -13,6 +16,55 @@ use MercadoPago\Client\Preference\PreferenceClient;
 
 class CheckoutApiController extends Controller
 {
+    /**
+     * Obtener todos los departamentos.
+     */
+    public function departamentos()
+    {
+        $departamentos = Departamento::orderBy('nombre_departamento')
+            ->get([
+                'id_departamento',
+                'nombre_departamento',
+            ]);
+
+        return response()->json($departamentos);
+    }
+
+    /**
+     * Obtener las provincias de un departamento.
+     */
+    public function provincias(int $id_departamento)
+    {
+        $provincias = Provincia::where('id_departamento', $id_departamento)
+            ->orderBy('nombre_provincia')
+            ->get([
+                'id_provincia',
+                'id_departamento',
+                'nombre_provincia',
+            ]);
+
+        return response()->json($provincias);
+    }
+
+    /**
+     * Obtener los distritos de una provincia.
+     */
+    public function distritos(int $id_provincia)
+    {
+        $distritos = Distrito::where('id_provincia', $id_provincia)
+            ->orderBy('nombre_distrito')
+            ->get([
+                'id_distrito',
+                'id_provincia',
+                'nombre_distrito',
+            ]);
+
+        return response()->json($distritos);
+    }
+
+    /**
+     * Crear la preferencia de pago.
+     */
     public function crearPreferencia(Request $request)
     {
         $request->validate([
@@ -20,23 +72,69 @@ class CheckoutApiController extends Controller
             'id_tipo_documento' => 'required|integer|exists:tipo_documento,id_tipo_documento',
             'numero_documento'  => 'required|string|max:20',
             'telefono'          => 'required|string|max:20',
-            'departamento'      => 'nullable|string|max:100',
-            'provincia'         => 'nullable|string|max:100',
-            'distrito'          => 'nullable|string|max:100',
-            'codigo_cupon'      => 'nullable|string|max:50',
+
+            'id_departamento' => [
+                'required_if:id_tipo_entrega,2',
+                'nullable',
+                'integer',
+                'exists:departamento,id_departamento',
+            ],
+
+            'id_provincia' => [
+                'required_if:id_tipo_entrega,2',
+                'nullable',
+                'integer',
+                'exists:provincia,id_provincia',
+            ],
+
+            'id_distrito' => [
+                'required_if:id_tipo_entrega,2',
+                'nullable',
+                'integer',
+                'exists:distrito,id_distrito',
+            ],
+
+            'codigo_cupon' => 'nullable|string|max:50',
         ]);
 
         $usuario = Auth::user();
 
+        $idDepartamento = null;
+        $idProvincia = null;
+        $idDistrito = null;
+
         if ((int) $request->id_tipo_entrega === 2) {
-            if (
-                empty($request->departamento) ||
-                empty($request->provincia) ||
-                empty($request->distrito)
-            ) {
+            $idDepartamento = (int) $request->id_departamento;
+            $idProvincia = (int) $request->id_provincia;
+            $idDistrito = (int) $request->id_distrito;
+
+            // Comprobar que la provincia pertenezca al departamento seleccionado.
+            $provinciaValida = Provincia::where(
+                'id_provincia',
+                $idProvincia
+            )
+                ->where('id_departamento', $idDepartamento)
+                ->exists();
+
+            if (!$provinciaValida) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Debes completar departamento, provincia y distrito para el envío.',
+                    'message' => 'La provincia seleccionada no pertenece al departamento indicado.',
+                ], 422);
+            }
+
+            // Comprobar que el distrito pertenezca a la provincia seleccionada.
+            $distritoValido = Distrito::where(
+                'id_distrito',
+                $idDistrito
+            )
+                ->where('id_provincia', $idProvincia)
+                ->exists();
+
+            if (!$distritoValido) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El distrito seleccionado no pertenece a la provincia indicada.',
                 ], 422);
             }
         }
@@ -73,6 +171,13 @@ class CheckoutApiController extends Controller
                 ], 422);
             }
 
+            // Ignorar los productos agotados.
+            if ($variante->stock <= 0) {
+                continue;
+            }
+
+            // Si tiene stock, pero no alcanza para la cantidad solicitada,
+            // se debe informar al usuario.
             if ($variante->stock < $detalle->cantidad) {
                 return response()->json([
                     'success' => false,
@@ -107,6 +212,14 @@ class CheckoutApiController extends Controller
                 'cantidad'        => $cantidad,
                 'precio_unitario' => $precio,
             ];
+        }
+
+        // No permitir continuar si todos los productos están agotados.
+        if (empty($items)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No tienes productos disponibles para comprar.',
+            ], 422);
         }
 
         $subtotal = round($subtotal, 2);
@@ -166,9 +279,11 @@ class CheckoutApiController extends Controller
             'id_cupon'        => $idCupon,
             'total'           => $total,
             'id_tipo_entrega' => (int) $request->id_tipo_entrega,
-            'departamento'    => $request->departamento,
-            'provincia'       => $request->provincia,
-            'distrito'        => $request->distrito,
+
+            // Guardar los identificadores que utiliza PagoController.
+            'id_departamento' => $idDepartamento,
+            'id_provincia'    => $idProvincia,
+            'id_distrito'     => $idDistrito,
 
             // Incluye los datos históricos capturados en este momento.
             'items'           => $itemsHistoricos,
@@ -181,12 +296,15 @@ class CheckoutApiController extends Controller
         );
 
         \Log::info('Checkout API guardado', [
-            'referencia'  => $referencia,
-            'id_usuario'  => $usuario->id_usuario,
-            'subtotal'    => $subtotal,
-            'descuento'   => $descuento,
-            'total'       => $total,
-            'items_count' => count($itemsHistoricos),
+            'referencia'       => $referencia,
+            'id_usuario'       => $usuario->id_usuario,
+            'subtotal'         => $subtotal,
+            'descuento'        => $descuento,
+            'total'             => $total,
+            'id_departamento'  => $idDepartamento,
+            'id_provincia'     => $idProvincia,
+            'id_distrito'      => $idDistrito,
+            'items_count'      => count($itemsHistoricos),
         ]);
 
         MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
@@ -246,6 +364,9 @@ class CheckoutApiController extends Controller
         ]);
     }
 
+    /**
+     * Consultar el estado del pago.
+     */
     public function estadoPago(string $referencia)
     {
         $usuario = Auth::user();

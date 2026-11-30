@@ -1,3 +1,4 @@
+
 @extends('layouts.app')
 
 @section('title', 'Mi bolsa - Xiaoxa')
@@ -28,146 +29,114 @@
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
 
+        {{-- LISTA DE PRODUCTOS --}}
         <div class="lg:col-span-8 min-w-0">
 
-            {{-- ENCABEZADOS --}}
-            <div class="hidden sm:grid grid-cols-12 gap-4 pb-4 mb-2 border-b border-gray-200 text-sm text-gray-800">
-                <div class="col-span-7 pl-2">Producto</div>
+            @php
+                $seccionNoDisponibleMostrada = false;
+            @endphp
 
-                <div class="col-span-2 text-center">
-                    Precio
-                </div>
-
-                <div class="col-span-1 text-center sm:translate-x-2">
-                    Cantidad
-                </div>
-
-                <div class="col-span-2 text-right pr-2">
-                    Subtotal
-                </div>
-            </div>
-
-            <div>
+            @foreach($items as $id => $detalles)
 
                 @php
-                    $seccionNoDisponibleMostrada = false;
+                    $disponible = $detalles['disponible'] ?? (($detalles['stock'] ?? 0) > 0);
                 @endphp
 
-                @foreach($items as $id => $detalles)
+                @if(!$disponible && !$seccionNoDisponibleMostrada)
+
+                    <div data-no-disponible-heading class="pt-2 pb-2 mb-2">
+                        <h3 class="text-base font-semibold text-gray-700">
+                            No disponible
+                        </h3>
+                    </div>
 
                     @php
-                        $disponible = $detalles['disponible'] ?? (($detalles['stock'] ?? 0) > 0);
+                        $seccionNoDisponibleMostrada = true;
                     @endphp
 
-                    @if(!$disponible && !$seccionNoDisponibleMostrada)
+                @endif
 
-                        <div class="border-b border-gray-200 py-5 pl-2">
-                            <h3 class="text-sm font-semibold text-gray-500">
-                                No disponible
-                            </h3>
-                        </div>
+                <div data-item-wrapper class="mb-3">
 
-                        @php
-                            $seccionNoDisponibleMostrada = true;
-                        @endphp
+                    <div data-item-id="{{ $id }}"
+                         data-precio="{{ $detalles['precio'] }}"
+                         data-disponible="{{ $disponible ? 1 : 0 }}"
+                         class="relative flex gap-3 sm:gap-4 p-2.5 sm:p-3 pr-3 sm:pr-4 {{ $disponible ? 'bg-white' : 'bg-neutral-100' }}">
 
-                    @endif
+                        {{-- IMAGEN --}}
+                        @if($disponible)
+                            <a href="{{ route('producto.show', $detalles['id_producto'] ?? '') }}"
+                               class="shrink-0 self-center">
+                        @else
+                            <div class="shrink-0 self-center cursor-default select-none">
+                        @endif
 
-                    <div data-item-wrapper class="border-b border-gray-200">
-
-                        <div class="grid grid-cols-2 sm:grid-cols-12 gap-x-4 gap-y-3 sm:gap-4 items-center py-6"
-                             data-item-id="{{ $id }}"
-                             data-precio="{{ $detalles['precio'] }}"
-                             data-disponible="{{ $disponible ? 1 : 0 }}">
-
-                            {{-- PRODUCTO --}}
-                            @if($disponible)
-                                <a href="{{ route('producto.show', $detalles['id_producto'] ?? '') }}"
-                                   class="col-span-2 sm:col-span-7 flex items-center gap-4 min-w-0 pl-2">
+                            @if(!empty($detalles['imagen']))
+                                <img src="{{ url('/api/imagen/' . $detalles['imagen']) }}"
+                                     alt="{{ $detalles['nombre'] }}"
+                                     class="w-[128px] h-[160px] sm:w-[144px] sm:h-[180px] object-cover bg-gray-200 {{ !$disponible ? 'grayscale opacity-60' : '' }}">
                             @else
-                                <div class="col-span-2 sm:col-span-7 flex items-center gap-4 min-w-0 pl-2 cursor-default select-none">
+                                <div class="w-[128px] h-[160px] sm:w-[144px] sm:h-[180px] bg-gray-200 flex items-center justify-center {{ !$disponible ? 'grayscale opacity-60' : '' }}">
+                                    <x-heroicon-o-photo class="w-7 h-7 text-gray-400" />
+                                </div>
                             @endif
 
-                                <div class="relative shrink-0">
-                                    @if(!empty($detalles['imagen']))
-                                        <img src="{{ url('/api/imagen/' . $detalles['imagen']) }}"
-                                             alt="{{ $detalles['nombre'] }}"
-                                             class="w-24 h-32 object-cover bg-gray-100">
-                                    @else
-                                        <div class="w-24 h-32 bg-gray-200 flex items-center justify-center">
-                                            <x-heroicon-o-photo class="w-7 h-7 text-gray-400" />
-                                        </div>
-                                    @endif
-                                </div>
+                        @if($disponible)
+                            </a>
+                        @else
+                            </div>
+                        @endif
 
-                                <div class="flex flex-col justify-center min-w-0">
+                        {{-- INFORMACIÓN DEL PRODUCTO --}}
+                        <div class="flex flex-col justify-between flex-1 min-w-0 pr-2 sm:pr-4">
 
-                                    <div class="flex items-center gap-2 flex-wrap">
-                                        <h3 class="text-sm text-gray-800 leading-tight">
-                                            {{ ucwords(strtolower($detalles['nombre'])) }}
-                                        </h3>
+                            {{-- NOMBRE, COLOR Y TALLA --}}
+                            <div class="min-w-0">
 
-                                        @if(!empty($detalles['precio_oferta']))
-                                            <span class="bg-red-500 text-white text-[11px] font-semibold leading-none min-w-[1px] text-center px-1 py-1 rounded-md shrink-0">
-                                                -{{ abs($detalles['descuento'] ?? 50) }}%
-                                            </span>
-                                        @endif
+                                @if($disponible)
+                                    <a href="{{ route('producto.show', $detalles['id_producto'] ?? '') }}"
+                                       class="inline-block max-w-full">
+                                @else
+                                    <div class="cursor-default select-none">
+                                @endif
+
+                                    <h3 class="text-base sm:text-lg font-medium {{ $disponible ? 'text-gray-900' : 'text-neutral-500' }} leading-tight">
+                                        {{ ucwords(strtolower($detalles['nombre'])) }}
+                                    </h3>
+
+                                @if($disponible)
+                                    </a>
+                                @else
                                     </div>
+                                @endif
 
-                                    <p class="text-xs text-gray-800 mt-1">
-                                        Talla: {{ $detalles['talla'] ?? '—' }}
-                                    </p>
-
-                                    <p class="text-xs text-gray-800">
+                                <div class="mt-2 space-y-1 cursor-default select-none">
+                                    <p class="text-sm {{ $disponible ? 'text-gray-700' : 'text-neutral-500' }}">
                                         Color: {{ $detalles['color'] ?? '—' }}
                                     </p>
 
+                                    <p class="text-sm {{ $disponible ? 'text-gray-700' : 'text-neutral-500' }}">
+                                        Talla: {{ $detalles['talla'] ?? '—' }}
+                                    </p>
                                 </div>
-
-                            @if($disponible)
-                                </a>
-                            @else
-                                </div>
-                            @endif
-
-                            {{-- PRECIO --}}
-                            <div class="col-span-1 sm:col-span-2 text-left sm:text-center {{ !$disponible ? 'cursor-default select-none' : '' }}">
-
-                                <span class="sm:hidden text-xs text-gray-400 mr-1">Precio:</span>
-
-                                @if(!empty($detalles['precio_oferta']))
-                                    <div class="inline-flex flex-col items-start sm:items-center leading-tight align-top">
-                                        <span class="text-xs text-gray-500 line-through">
-                                            S/ {{ number_format($detalles['precio_normal'], 2) }}
-                                        </span>
-
-                                        <span class="text-sm text-red-500">
-                                            S/ {{ number_format($detalles['precio'], 2) }}
-                                        </span>
-                                    </div>
-                                @else
-                                    <span class="text-sm text-gray-900">
-                                        S/ {{ number_format($detalles['precio'], 2) }}
-                                    </span>
-                                @endif
 
                             </div>
 
-                            {{-- CANTIDAD --}}
-                            <div class="col-span-1 sm:col-span-1 flex items-center justify-center min-w-0 sm:translate-x-[10px]">
+                            {{-- SELECTOR DE CANTIDAD --}}
+                            <div class="flex items-center mt-3">
 
-                                <div class="selector-cantidad flex items-center w-max shrink-0 border-2 border-gray-400 rounded-lg overflow-hidden transition-opacity {{ !$disponible ? 'cursor-default select-none' : '' }}">
+                                <div class="selector-cantidad flex items-center w-max shrink-0 border border-gray-400 rounded-md overflow-hidden {{ !$disponible ? 'cursor-default select-none' : '' }}">
 
                                     @if($disponible)
                                         <button type="button"
                                                 onclick="cambiarCantidad('{{ $id }}', -1, this)"
-                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition">
+                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-gray-700 hover:bg-gray-200 transition">
                                             <x-heroicon-o-minus class="w-3.5 h-3.5" />
                                         </button>
                                     @else
                                         <button type="button"
                                                 tabindex="-1"
-                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-gray-600 cursor-default">
+                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-neutral-500 cursor-default">
                                             <x-heroicon-o-minus class="w-3.5 h-3.5" />
                                         </button>
                                     @endif
@@ -181,14 +150,14 @@
                                                 onclick="cambiarCantidad('{{ $id }}', 1, this)"
                                                 data-stock="{{ $detalles['stock'] ?? 0 }}"
                                                 class="btn-aumentar w-8 h-8 shrink-0 flex items-center justify-center transition
-                                                       {{ ($detalles['cantidad'] ?? 0) >= ($detalles['stock'] ?? 0) ? 'text-gray-400 cursor-default' : 'text-gray-600 hover:bg-gray-100' }}"
+                                                       {{ ($detalles['cantidad'] ?? 0) >= ($detalles['stock'] ?? 0) ? 'text-gray-400 cursor-default' : 'text-gray-700 hover:bg-gray-200' }}"
                                                 {{ ($detalles['cantidad'] ?? 0) >= ($detalles['stock'] ?? 0) ? 'disabled' : '' }}>
                                             <x-heroicon-o-plus class="w-3.5 h-3.5" />
                                         </button>
                                     @else
                                         <button type="button"
                                                 tabindex="-1"
-                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-gray-600 cursor-default">
+                                                class="w-8 h-8 shrink-0 flex items-center justify-center text-neutral-500 cursor-default">
                                             <x-heroicon-o-plus class="w-3.5 h-3.5" />
                                         </button>
                                     @endif
@@ -197,33 +166,47 @@
 
                             </div>
 
-                            {{-- SUBTOTAL --}}
-                            <div class="col-span-2 sm:col-span-2 text-right pr-2 {{ !$disponible ? 'cursor-default select-none' : '' }}">
+                        </div>
 
-                                <span class="sm:hidden text-xs text-gray-400 mr-1">Subtotal:</span>
+                        {{-- PRECIO: UNA SOLA FILA, CENTRADO VERTICALMENTE --}}
+                        <div class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center justify-end gap-1.5 sm:gap-2 whitespace-nowrap cursor-default select-none">
 
-                                <span class="text-sm text-gray-800 subtotal-display">
-                                    S/ {{ number_format($detalles['precio'] * $detalles['cantidad'], 2) }}
+                            @if(!empty($detalles['precio_oferta']))
+
+                                <span class="{{ $disponible ? 'bg-red-500 text-white' : 'bg-neutral-400 text-white' }} text-[10px] sm:text-xs font-semibold leading-none px-1.5 py-1 rounded">
+                                    -{{ abs($detalles['descuento'] ?? 50) }}%
                                 </span>
 
-                            </div>
+                                <span class="text-xs sm:text-sm font-semibold {{ $disponible ? 'text-gray-500' : 'text-neutral-400' }} line-through">
+                                    S/ {{ number_format($detalles['precio_normal'], 2) }}
+                                </span>
+
+                                <span class="text-sm sm:text-base font-semibold {{ $disponible ? 'text-red-500' : 'text-neutral-600' }}">
+                                    S/ {{ number_format($detalles['precio'], 2) }}
+                                </span>
+
+                            @else
+
+                                <span class="text-sm sm:text-base font-semibold {{ $disponible ? 'text-gray-900' : 'text-neutral-600' }}">
+                                    S/ {{ number_format($detalles['precio'], 2) }}
+                                </span>
+
+                            @endif
 
                         </div>
 
-                        {{-- ELIMINAR --}}
-                        <div class="flex justify-end mt-1 pb-4 pr-2">
-                            <button type="button"
-                                    onclick="eliminarProducto('{{ $id }}', this.closest('[data-item-wrapper]').querySelector('[data-item-id]'))"
-                                    class="text-xs text-red-500 font-medium transition-colors">
-                                Eliminar
-                            </button>
-                        </div>
+                        {{-- ELIMINAR: ALINEADO A LA DERECHA CON EL PRECIO --}}
+                        <button type="button"
+                                onclick="eliminarProducto('{{ $id }}', this.closest('[data-item-wrapper]').querySelector('[data-item-id]'))"
+                                class="absolute right-3 sm:right-4 bottom-3 text-sm text-red-500 font-medium hover:text-red-600 transition-colors shrink-0">
+                            Eliminar
+                        </button>
 
                     </div>
 
-                @endforeach
+                </div>
 
-            </div>
+            @endforeach
 
         </div>
 
@@ -299,7 +282,6 @@
         if (!fila || fila.dataset.disponible !== '1') return;
 
         const cantidadEl = fila.querySelector('.cantidad-display');
-        const subtotalEl = fila.querySelector('.subtotal-display');
         const btnAumentar = fila.querySelector('.btn-aumentar');
         const selectorEl = fila.querySelector('.selector-cantidad');
 
@@ -340,9 +322,6 @@
             });
 
             cantidadEl.textContent = nuevaCantidad;
-
-            const nuevoSubtotal = precio * nuevaCantidad;
-            subtotalEl.textContent = 'S/ ' + nuevoSubtotal.toFixed(2);
 
             recalcularTotalGlobal();
 
@@ -391,9 +370,21 @@
 
                 recalcularTotalGlobal();
 
-                if (document.querySelectorAll('[data-item-id]').length === 0) {
+                const quedanProductos = document.querySelectorAll('[data-item-id]').length;
+
+                if (quedanProductos === 0) {
                     window.location.reload();
+                    return;
                 }
+
+                const quedanNoDisponibles = document.querySelector(
+                    '[data-item-id][data-disponible="0"]'
+                );
+
+                if (!quedanNoDisponibles) {
+                    document.querySelector('[data-no-disponible-heading]')?.remove();
+                }
+
             }, 200);
 
         } catch (error) {
@@ -425,8 +416,8 @@
             btnAumentar.classList.toggle('text-gray-400', deshabilitado);
             btnAumentar.classList.toggle('cursor-default', deshabilitado);
 
-            btnAumentar.classList.toggle('text-gray-600', !deshabilitado);
-            btnAumentar.classList.toggle('hover:bg-gray-100', !deshabilitado);
+            btnAumentar.classList.toggle('text-gray-700', !deshabilitado);
+            btnAumentar.classList.toggle('hover:bg-gray-200', !deshabilitado);
         }
     }
 
