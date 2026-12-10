@@ -1,4 +1,3 @@
-
 @extends('admin.layout')
 
 @section('content')
@@ -62,7 +61,6 @@
 
 <div x-data="ventaData()" x-cloak>
 
-    {{-- HEADER --}}
     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 mb-8">
         <div>
             <h1 class="text-4xl font-extrabold text-gray-900 tracking-tight">Ventas</h1>
@@ -72,10 +70,8 @@
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-10">
 
-        {{-- IZQUIERDA: PRODUCTOS --}}
         <div class="lg:col-span-7 min-w-0">
 
-            {{-- BUSCADOR Y FILTROS --}}
             <div class="mb-6 bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
 
                 <div class="flex items-center gap-4 w-full mb-4">
@@ -96,7 +92,6 @@
                 <div class="flex items-center gap-4 w-full flex-wrap">
                     <span class="text-sm font-bold text-gray-700 shrink-0">Filtros:</span>
 
-                    {{-- CATEGORÍA --}}
                     <div x-data="{ open: false }" class="relative w-full max-w-[180px]">
                         <button type="button" @click="open = !open"
                             class="w-full flex items-center justify-between gap-2 pl-4 pr-4 py-1.5 border border-gray-200 rounded-full bg-gray-50 text-sm text-gray-600 cursor-pointer focus:outline-none focus:border-gray-400 transition-colors">
@@ -125,7 +120,6 @@
                         </div>
                     </div>
 
-                    {{-- MARCA --}}
                     <div x-data="{ open: false }" class="relative w-full max-w-[180px]">
                         <button type="button" @click="open = !open"
                             class="w-full flex items-center justify-between gap-2 pl-4 pr-4 py-1.5 border border-gray-200 rounded-full bg-gray-50 text-sm text-gray-600 cursor-pointer focus:outline-none focus:border-gray-400 transition-colors">
@@ -164,7 +158,6 @@
                 </div>
             </div>
 
-            {{-- CONTENEDOR DE PRODUCTOS --}}
             <div class="bg-white rounded-[2.5rem] border border-gray-200 shadow-sm overflow-hidden">
                 <div class="p-5 sm:p-8">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 items-start">
@@ -172,7 +165,6 @@
                         <template x-for="prod in productosFiltrados" :key="prod.id_producto">
                             <div x-init="inicializarProducto(prod)" class="flex flex-col">
 
-                                {{-- IMAGEN --}}
                                 <div class="relative aspect-[3/4] bg-[#f5f5f5] overflow-hidden rounded-xl shrink-0">
 
                                     <template x-if="prod.precio_oferta">
@@ -193,7 +185,6 @@
                                     </template>
                                 </div>
 
-                                {{-- INFORMACIÓN --}}
                                 <div class="pt-3 space-y-1 shrink-0">
                                     <p class="text-[10px] text-gray-400 uppercase font-bold tracking-widest truncate h-[14px]"
                                        x-text="prod.marca"></p>
@@ -222,10 +213,8 @@
                                     </div>
                                 </div>
 
-                                {{-- CONTROLES --}}
                                 <div class="pt-3 space-y-3">
 
-                                    {{-- COLOR --}}
                                     <div class="flex items-center gap-2 h-6">
                                         <p class="text-xs font-bold text-gray-900 shrink-0">Color:</p>
 
@@ -246,7 +235,6 @@
                                         </div>
                                     </div>
 
-                                    {{-- TALLAS --}}
                                     <div class="flex items-start gap-2 min-h-[30px]">
                                         <p class="text-xs font-bold text-gray-900 shrink-0 mt-1">Talla:</p>
 
@@ -266,7 +254,6 @@
                                         </div>
                                     </div>
 
-                                    {{-- CANTIDAD + AÑADIR --}}
                                     <div class="flex items-center gap-3 pt-3 h-10">
 
                                         <div class="flex items-center border border-gray-400 rounded-lg overflow-hidden">
@@ -291,8 +278,7 @@
 
                                         <button type="button"
                                                 @click="agregarAlResumen(prod)"
-                                                :disabled="!seleccion[prod.id_producto] || !seleccion[prod.id_producto].variante"
-                                                class="flex-1 bg-indigo-600 text-white rounded-lg h-10 text-xs font-bold uppercase tracking-wider transition-all disabled:opacity-90 disabled:cursor-default">
+                                                class="flex-1 bg-indigo-600 text-white rounded-lg h-10 text-xs font-bold uppercase tracking-wider transition-all">
                                             Añadir
                                         </button>
                                     </div>
@@ -311,7 +297,6 @@
             </div>
         </div>
 
-        {{-- DERECHA: RESUMEN DE VENTA --}}
         <div class="lg:col-span-5">
             <div class="bg-[#f1f1f1] rounded-[2.5rem] p-7 lg:sticky lg:top-6 min-h-[calc(100vh-20rem)] flex flex-col">
 
@@ -409,7 +394,6 @@
         </div>
     </div>
 
-    {{-- MODAL CANCELAR VENTA --}}
     <template x-if="cancelModal">
         <div class="fixed inset-0 z-[120] flex items-center justify-center p-4">
             <div @click="cancelModal = false" class="absolute inset-0 bg-gray-900/40 backdrop-blur-md"></div>
@@ -440,7 +424,6 @@
         </div>
     </template>
 
-    {{-- MODAL REGISTRAR VENTA --}}
     <template x-if="registerModal">
         <div class="fixed inset-0 z-[120] flex items-center justify-center p-4">
             <div @click="registerModal = false" class="absolute inset-0 bg-gray-900/40 backdrop-blur-md"></div>
@@ -509,7 +492,6 @@ function ventaData() {
             this.busqueda = this.busqueda.trim();
         },
 
-        // Calcular el stock que queda después de añadir unidades al resumen.
         stockDisponible(idVariante) {
             const reservado = this.items
                 .filter(item => item.id_variante === idVariante)
@@ -549,7 +531,6 @@ function ventaData() {
 
             const grupo = prod.variantesAgrupadas[color] || [];
 
-            // Obtener todas las tallas existentes en cualquiera de los colores.
             const todasLasTallas = [
                 ...new Set(
                     Object.values(prod.variantesAgrupadas)
@@ -558,8 +539,6 @@ function ventaData() {
                 )
             ];
 
-            // Mostrar todas las tallas en cada color,
-            // calculando el stock que queda de cada variante.
             return todasLasTallas.map(talla => {
                 const variante = grupo.find(v => v.talla === talla);
 
@@ -666,7 +645,15 @@ function ventaData() {
         agregarAlResumen(prod) {
             const sel = this.seleccion[prod.id_producto];
 
-            if (!sel || !sel.variante || !sel.variante.id_variante) return;
+            if (!sel || !sel.variante || !sel.variante.id_variante) {
+                window.dispatchEvent(new CustomEvent('toast', {
+                    detail: {
+                        type: 'error',
+                        message: 'Selecciona una talla antes de añadir el producto.'
+                    }
+                }));
+                return;
+            }
 
             const cant = this.cantidades[prod.id_producto] || 1;
 
@@ -691,8 +678,6 @@ function ventaData() {
                 });
             }
 
-            // Mantener el color, pero exigir que se seleccione
-            // nuevamente una talla.
             this.seleccion[prod.id_producto] = {
                 color: sel.color,
                 variante: null
