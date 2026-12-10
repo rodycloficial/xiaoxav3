@@ -10,6 +10,7 @@ use App\Models\ProductoVariante;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use MercadoPago\MercadoPagoConfig;
 use MercadoPago\Client\Payment\PaymentClient;
 
@@ -18,6 +19,12 @@ class PagoController extends Controller
     public function exito(Request $request)
     {
         $pedido = null;
+
+        Log::info('Retorno de Mercado Pago a página de éxito', [
+            'status' => $request->status,
+            'payment_id' => $request->payment_id,
+            'external_reference' => $request->external_reference,
+        ]);
 
         if (
             $request->status === 'approved'
@@ -28,6 +35,14 @@ class PagoController extends Controller
                 $request->external_reference,
                 (string) $request->payment_id
             );
+        }
+
+        if (!$pedido) {
+            Log::warning('No se pudo obtener o crear el pedido desde la página de éxito', [
+                'payment_id' => $request->payment_id,
+                'external_reference' => $request->external_reference,
+                'status' => $request->status,
+            ]);
         }
 
         return view('pagos.exito', compact('pedido'));
@@ -51,7 +66,17 @@ class PagoController extends Controller
     {
         $paymentId = $request->input('data.id') ?? $request->input('id');
 
+        Log::info('Notificación recibida de Mercado Pago', [
+            'payment_id' => $paymentId,
+            'type' => $request->input('type'),
+            'topic' => $request->input('topic'),
+        ]);
+
         if (!$paymentId) {
+            Log::warning('Webhook de Mercado Pago recibido sin identificador de pago', [
+                'payload' => $request->all(),
+            ]);
+
             return response()->json(['status' => 'ignored'], 200);
         }
 
@@ -61,14 +86,45 @@ class PagoController extends Controller
             $client = new PaymentClient();
             $payment = $client->get($paymentId);
 
+            Log::info('Información del pago consultada en Mercado Pago', [
+                'payment_id' => $payment->id,
+                'status' => $payment->status,
+                'external_reference' => $payment->external_reference,
+            ]);
+
             if ($payment->status === 'approved' && $payment->external_reference) {
-                $this->crearPedidoSiNoExiste(
+                $pedido = $this->crearPedidoSiNoExiste(
                     $payment->external_reference,
                     (string) $payment->id
                 );
+
+                if ($pedido) {
+                    Log::info('Pedido procesado correctamente desde webhook', [
+                        'pedido_id' => $pedido->id_pedido,
+                        'payment_id' => $payment->id,
+                        'external_reference' => $payment->external_reference,
+                    ]);
+                } else {
+                    Log::warning('El webhook no pudo crear u obtener el pedido', [
+                        'payment_id' => $payment->id,
+                        'external_reference' => $payment->external_reference,
+                    ]);
+                }
+            } else {
+                Log::info('El pago no está aprobado o no tiene referencia externa', [
+                    'payment_id' => $payment->id,
+                    'status' => $payment->status,
+                    'external_reference' => $payment->external_reference,
+                ]);
             }
 
         } catch (\Throwable $e) {
+            Log::error('Error procesando webhook de Mercado Pago', [
+                'payment_id' => $paymentId,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
         }
 
         return response()->json(['status' => 'ok'], 200);
@@ -76,18 +132,34 @@ class PagoController extends Controller
 
     private function crearPedidoSiNoExiste(string $referencia, string $paymentId): ?Pedido
     {
+        Log::info('Iniciando proceso de creación de pedido', [
+            'referencia' => $referencia,
+            'payment_id' => $paymentId,
+        ]);
+
         $existente = Pedido::with('detalles')
             ->where('payment_id', $paymentId)
             ->first();
 
         if ($existente) {
+            Log::info('El pedido ya existe para este pago', [
+                'pedido_id' => $existente->id_pedido,
+                'payment_id' => $paymentId,
+            ]);
+
             $this->marcarComoCompletado($referencia, $existente);
+
             return $existente;
         }
 
         $data = Cache::get("checkout:{$referencia}");
 
         if (!$data) {
+            Log::warning('No se encontraron los datos del checkout en Cache', [
+                'referencia' => $referencia,
+                'payment_id' => $paymentId,
+            ]);
+
             return null;
         }
 
@@ -100,7 +172,6 @@ class PagoController extends Controller
                     return $existe;
                 }
 
-                // Obtener y bloquear las variantes para verificar el stock.
                 $variantes = [];
 
                 foreach ($data['items'] as $item) {
@@ -140,7 +211,6 @@ class PagoController extends Controller
                     $cantidad = $item['cantidad'];
                     $precio = $item['precio_unitario'];
 
-                    // Guardar los datos históricos del producto.
                     DetallePedido::create([
                         'id_pedido'       => $pedido->id_pedido,
                         'id_variante'     => $variante->id_variante,
@@ -189,9 +259,24 @@ class PagoController extends Controller
                 return $pedido;
             });
 
+            Log::info('Pedido creado correctamente', [
+                'pedido_id' => $pedido->id_pedido,
+                'numero_pedido' => $pedido->numero_pedido,
+                'payment_id' => $paymentId,
+                'referencia' => $referencia,
+            ]);
+
             return $pedido->load('detalles');
 
         } catch (\Throwable $e) {
+            Log::error('Error al crear pedido después del pago', [
+                'referencia' => $referencia,
+                'payment_id' => $paymentId,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
             return null;
         }
     }
