@@ -10,10 +10,9 @@
 
     <div class="max-w-5xl mx-auto">
 
-        {{-- TÍTULO (Visible en Web y Móvil) --}}
         <h1 class="text-2xl font-normal text-black text-center mb-8">Mi cuenta</h1>
 
-        {{-- MENÚ MÓVIL (Oculto en Web) --}}
+        {{-- MENÚ MÓVIL --}}
         <div class="md:hidden flex flex-wrap justify-center gap-2 bg-[#f1f1f1] border border-gray-300 rounded-full p-1 mb-6">
             <a href="#"
                 @click.prevent="seccion = 'info'"
@@ -40,23 +39,20 @@
             </a>
         </div>
 
-        {{-- GRID ORIGINAL: 1/3 IZQUIERDA + 2/3 DERECHA --}}
+        {{-- GRID PRINCIPAL --}}
         <div class="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-16">
 
-            {{-- COLUMNA IZQUIERDA: SALUDO Y MENÚ --}}
+            {{-- COLUMNA IZQUIERDA --}}
             <div class="hidden md:flex md:col-span-1 flex-col w-full max-w-[260px]">
 
-                {{-- SALUDO --}}
                 <div class="h-[48px] mb-3 flex items-center">
                     <p class="text-2xl font-normal text-gray-800 tracking-tight">
                         Hola, <span class="font-bold text-black">{{ auth()->user()->nombres }}</span>
                     </p>
                 </div>
 
-                {{-- CARD IZQUIERDA --}}
                 <div class="bg-[#f1f1f1] border border-gray-300 rounded-lg p-4 h-[430px] flex flex-col w-full">
 
-                    {{-- MENÚ LATERAL --}}
                     <nav class="space-y-1">
 
                         <a href="#"
@@ -85,7 +81,6 @@
 
                     </nav>
 
-                    {{-- Botón Cerrar sesión Web --}}
                     <form method="POST" action="{{ route('logout') }}" class="mt-auto pt-4">
                         @csrf
                         <button type="submit" class="flex items-center justify-start gap-3 px-3 py-2 text-black rounded-md w-full">
@@ -97,10 +92,10 @@
                 </div>
             </div>
 
-            {{-- CARD DERECHA (Contenido): ALINEADA CON LA CARD IZQUIERDA --}}
+            {{-- CARD DERECHA --}}
             <div class="md:col-span-2 md:mt-[60px] bg-[#f1f1f1] border border-gray-300 rounded-lg md:pl-10 md:pr-0 py-6 md:py-0 md:h-[430px] flex flex-col overflow-hidden">
 
-                {{-- ============ INFO CUENTA ============ --}}
+                {{-- INFORMACIÓN DE CUENTA --}}
                 <div x-show="seccion === 'info'" class="w-full md:overflow-y-auto flex-1 md:pr-10 md:pt-7 px-6 md:px-0 pb-6 md:pb-10">
 
                     <div class="pb-3 mb-6 border-b border-gray-300">
@@ -149,14 +144,14 @@
                                 <label class="text-xs font-semibold tracking-widest text-gray-600 block mb-2">Número de documento</label>
                                 <input type="text" readonly
                                     value="{{ auth()->user()->numero_documento ?? 'No registrado' }}"
-                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm {{ auth()->user()->numero_documento ? 'text-black' : 'text-gray-400' }} focus:outline-none cursor-default">
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-black focus:outline-none cursor-default">
                             </div>
 
                         </div>
                     </div>
                 </div>
 
-                {{-- ============ EDITAR DATOS ============ --}}
+                {{-- EDITAR DATOS --}}
                 <div x-show="seccion === 'editar'" x-cloak class="w-full md:overflow-y-auto flex-1 md:pr-10 md:pt-7 px-6 md:px-0 pb-6 md:pb-10">
 
                     <div class="pb-3 mb-6 border-b border-gray-300">
@@ -250,7 +245,7 @@
                     </div>
                 </div>
 
-                {{-- ============ MIS PEDIDOS ============ --}}
+                {{-- MIS PEDIDOS --}}
                 <div x-show="seccion === 'pedidos'" x-cloak class="w-full md:overflow-y-auto flex-1 md:pr-10 md:pt-7 px-6 md:px-0 pb-6 md:pb-10">
 
                     <div class="pb-3 mb-6 border-b border-gray-300">
@@ -365,12 +360,12 @@
 
                                         {{-- TABLA DE PRODUCTOS --}}
                                         <div class="bg-white rounded-lg border border-gray-200 overflow-x-auto">
-                                            <table class="w-full min-w-[500px] table-fixed">
+                                            <table class="w-full table-fixed">
                                                 <thead>
                                                     <tr class="bg-[#f1f1f1] border-b border-gray-200">
-                                                        <th class="w-[45%] text-left px-3 md:px-5 py-3 text-[12px] text-black">Producto</th>
-                                                        <th class="w-[18%] text-center px-2 py-3 text-[12px] text-black">Precio Unit.</th>
-                                                        <th class="w-[17%] text-center px-2 py-3 text-[12px] text-black">Cantidad</th>
+                                                        <th class="w-[40%] text-left px-3 md:px-5 py-3 text-[12px] text-black">Producto</th>
+                                                        <th class="w-[20%] text-center px-2 py-3 text-[12px] text-black">Precio Unit.</th>
+                                                        <th class="w-[20%] text-center px-2 py-3 text-[12px] text-black">Cantidad</th>
                                                         <th class="w-[20%] text-right px-3 md:px-5 py-3 text-[12px] text-black">Subtotal</th>
                                                     </tr>
                                                 </thead>
@@ -514,7 +509,7 @@
 
         </div>
 
-        {{-- CERRAR SESIÓN MÓVIL (Sin cambios) --}}
+        {{-- CERRAR SESIÓN MÓVIL --}}
         <div class="md:hidden mt-8 flex justify-center">
             <form method="POST" action="{{ route('logout') }}" class="w-full">
                 @csrf
