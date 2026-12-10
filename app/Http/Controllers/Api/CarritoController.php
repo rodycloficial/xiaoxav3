@@ -21,11 +21,12 @@ class CarritoController extends Controller
     private function relations(): array
     {
         return [
+            'detalles.variante.imagenes',
             'detalles.variante.producto.variantes.imagenes',
             'detalles.variante.producto.categoria',
         ];
     }
-
+    
     public function obtener(Request $request)
     {
         $carrito = Carrito::where('id_usuario', $request->id_usuario)
