@@ -41,7 +41,6 @@ class CheckoutController extends Controller
             ->first();
 
         if ($carrito) {
-            // El checkout solo recibe productos que todavía tienen stock.
             $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
                 return $detalle->variante
                     && $detalle->variante->producto
@@ -142,7 +141,6 @@ class CheckoutController extends Controller
                 ->with('error', 'Tu carrito está vacío.');
         }
 
-        // Excluir productos agotados o que ya no tengan una variante/producto válido.
         $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
             return $detalle->variante
                 && $detalle->variante->producto
@@ -154,7 +152,6 @@ class CheckoutController extends Controller
                 ->with('error', 'No tienes productos disponibles para realizar la compra.');
         }
 
-        // Si queda stock, pero no alcanza para la cantidad solicitada, se detiene la compra.
         foreach ($detallesDisponibles as $detalle) {
             if ($detalle->variante->stock < $detalle->cantidad) {
                 return redirect()->route('carrito.index')
@@ -177,6 +174,7 @@ class CheckoutController extends Controller
 
         foreach ($detallesDisponibles as $detalle) {
             $producto = $detalle->variante->producto;
+            $variante = $detalle->variante;
             $precio = $producto->precio_oferta ?? $producto->precio;
 
             $subtotal += $precio * $detalle->cantidad;
@@ -189,9 +187,13 @@ class CheckoutController extends Controller
             ];
 
             $itemsCheckout[] = [
-                'id_variante'     => $detalle->id_variante,
-                'cantidad'        => $detalle->cantidad,
-                'precio_unitario' => $precio,
+                'id_variante'     => $variante->id_variante,
+                'nombre_producto' => $producto->nombre_producto,
+                'talla'           => $variante->talla,
+                'color'           => $variante->color,
+                'sku'             => $variante->sku,
+                'cantidad'        => (int) $detalle->cantidad,
+                'precio_unitario' => (float) $precio,
             ];
         }
 

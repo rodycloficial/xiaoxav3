@@ -207,18 +207,25 @@ class PagoController extends Controller
 
                 foreach ($data['items'] as $item) {
                     $variante = $variantes[$item['id_variante']];
+                    $producto = $variante->producto;
 
-                    $cantidad = $item['cantidad'];
-                    $precio = $item['precio_unitario'];
+                    if (!$producto) {
+                        throw new \Exception(
+                            "No se encontró el producto de la variante {$variante->id_variante}"
+                        );
+                    }
+
+                    $cantidad = (int) $item['cantidad'];
+                    $precio = (float) $item['precio_unitario'];
 
                     DetallePedido::create([
                         'id_pedido'       => $pedido->id_pedido,
                         'id_variante'     => $variante->id_variante,
 
-                        'nombre_producto' => $item['nombre_producto'],
-                        'talla'           => $item['talla'],
-                        'color'           => $item['color'],
-                        'sku'             => $item['sku'],
+                        'nombre_producto' => $item['nombre_producto'] ?? $producto->nombre_producto,
+                        'talla'           => $item['talla'] ?? $variante->talla,
+                        'color'           => $item['color'] ?? $variante->color,
+                        'sku'             => $item['sku'] ?? $variante->sku,
 
                         'cantidad'        => $cantidad,
                         'precio_unitario' => $precio,
