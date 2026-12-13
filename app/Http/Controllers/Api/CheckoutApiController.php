@@ -60,28 +60,24 @@ class CheckoutApiController extends Controller
             'id_tipo_documento' => 'required|integer|exists:tipo_documento,id_tipo_documento',
             'numero_documento' => 'required|string|max:20',
             'telefono' => 'required|string|max:20',
-
             'id_departamento' => [
                 'required_if:id_tipo_entrega,2',
                 'nullable',
                 'integer',
                 'exists:departamento,id_departamento',
             ],
-
             'id_provincia' => [
                 'required_if:id_tipo_entrega,2',
                 'nullable',
                 'integer',
                 'exists:provincia,id_provincia',
             ],
-
             'id_distrito' => [
                 'required_if:id_tipo_entrega,2',
                 'nullable',
                 'integer',
                 'exists:distrito,id_distrito',
             ],
-
             'codigo_cupon' => 'nullable|string|max:50',
         ]);
 
@@ -142,19 +138,9 @@ class CheckoutApiController extends Controller
                 !$variante ||
                 !$producto ||
                 !$producto->estado_producto ||
-                $variante->stock <= 0
+                (int) $variante->stock < (int) $detalle->cantidad
             ) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Hay un producto que ya no está disponible.',
-                ], 422);
-            }
-
-            if ($variante->stock < $detalle->cantidad) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Hay un producto que ya no tiene suficiente stock.',
-                ], 422);
+                continue;
             }
 
             $precio = round(
@@ -163,6 +149,10 @@ class CheckoutApiController extends Controller
             );
 
             $cantidad = (int) $detalle->cantidad;
+
+            if ($cantidad <= 0) {
+                continue;
+            }
 
             $subtotal += $precio * $cantidad;
 
@@ -264,21 +254,17 @@ class CheckoutApiController extends Controller
 
         $preferenceData = [
             'items' => $items,
-
             'payer' => [
                 'name' => $usuario->nombres,
                 'email' => $usuario->correo,
             ],
-
             'back_urls' => [
                 'success' => route('pago.exito'),
                 'failure' => route('pago.fallo'),
                 'pending' => route('pago.pendiente'),
             ],
-
             'notification_url' => route('pago.webhook'),
             'external_reference' => $referencia,
-
             'payment_methods' => [
                 'installments' => 1,
                 'default_installments' => 1,
