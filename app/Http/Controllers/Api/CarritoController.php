@@ -56,7 +56,7 @@ class CarritoController extends Controller
     public function agregar(Request $request)
     {
         $request->validate([
-            'id_usuario' => 'required|integer|exists:users,id',
+            'id_usuario' => 'required|integer|exists:usuario,id_usuario',
             'id_variante' => 'required|integer',
             'cantidad' => 'required|integer|min:1',
         ]);
