@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Carrito;
+use App\Models\Cupon;
 use App\Models\CuponUsado;
 use App\Models\DetallePedido;
 use App\Models\Pedido;
+use App\Models\Producto;
 use App\Models\ProductoVariante;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -142,11 +144,6 @@ class PagoController extends Controller
             ->first();
 
         if ($existente) {
-            Log::info('El pedido ya existe para este pago', [
-                'pedido_id' => $existente->id_pedido,
-                'payment_id' => $paymentId,
-            ]);
-
             $this->marcarComoCompletado($referencia, $existente);
 
             return $existente;
@@ -154,8 +151,12 @@ class PagoController extends Controller
 
         $data = Cache::get("checkout:{$referencia}");
 
-        if (!$data) {
-            Log::warning('No se encontraron los datos del checkout en Cache', [
+        if (
+            !$data ||
+            empty($data['items']) ||
+            !is_array($data['items'])
+        ) {
+            Log::warning('No se encontraron datos válidos del checkout en Cache', [
                 'referencia' => $referencia,
                 'payment_id' => $paymentId,
             ]);
@@ -164,7 +165,7 @@ class PagoController extends Controller
         }
 
         try {
-            $pedido = DB::transaction(function () use ($data, $paymentId, $referencia) {
+            $pedido = DB::transaction(function () use ($data, $paymentId) {
 
                 $existe = Pedido::where('payment_id', $paymentId)->first();
 
@@ -173,18 +174,65 @@ class PagoController extends Controller
                 }
 
                 $variantes = [];
+                $idsVariantes = [];
 
                 foreach ($data['items'] as $item) {
-                    $variante = ProductoVariante::lockForUpdate()
-                        ->find($item['id_variante']);
+                    $idVariante = (int) ($item['id_variante'] ?? 0);
+                    $cantidad = (int) ($item['cantidad'] ?? 0);
 
-                    if (!$variante || $variante->stock < $item['cantidad']) {
+                    if ($idVariante <= 0 || $cantidad <= 0) {
+                        throw new \Exception('Los datos de un producto del checkout no son válidos.');
+                    }
+
+                    $variante = ProductoVariante::lockForUpdate()
+                        ->find($idVariante);
+
+                    if (!$variante) {
                         throw new \Exception(
-                            "Stock insuficiente para variante {$item['id_variante']}"
+                            "No se encontró la variante {$idVariante}."
                         );
                     }
 
-                    $variantes[$variante->id_variante] = $variante;
+                    $producto = Producto::lockForUpdate()
+                        ->find($variante->id_producto);
+
+                    if (
+                        !$producto ||
+                        !$producto->estado_producto ||
+                        (int) $variante->stock < $cantidad
+                    ) {
+                        throw new \Exception(
+                            "Producto no disponible o stock insuficiente para la variante {$idVariante}."
+                        );
+                    }
+
+                    $variantes[$idVariante] = [
+                        'variante' => $variante,
+                        'producto' => $producto,
+                    ];
+
+                    $idsVariantes[] = $idVariante;
+                }
+
+                $cupon = null;
+
+                if (!empty($data['id_cupon'])) {
+                    $cupon = Cupon::lockForUpdate()
+                        ->find($data['id_cupon']);
+
+                    if (!$cupon) {
+                        throw new \Exception('No se encontró el cupón del checkout.');
+                    }
+
+                    $cuponYaUsado = CuponUsado::where('id_cupon', $cupon->id_cupon)
+                        ->where('id_usuario', $data['id_usuario'])
+                        ->exists();
+
+                    if ($cuponYaUsado) {
+                        throw new \Exception(
+                            'El usuario ya utilizó este cupón en otro pedido.'
+                        );
+                    }
                 }
 
                 $pedido = Pedido::create([
@@ -206,14 +254,10 @@ class PagoController extends Controller
                 ]);
 
                 foreach ($data['items'] as $item) {
-                    $variante = $variantes[$item['id_variante']];
-                    $producto = $variante->producto;
+                    $idVariante = (int) $item['id_variante'];
 
-                    if (!$producto) {
-                        throw new \Exception(
-                            "No se encontró el producto de la variante {$variante->id_variante}"
-                        );
-                    }
+                    $variante = $variantes[$idVariante]['variante'];
+                    $producto = $variantes[$idVariante]['producto'];
 
                     $cantidad = (int) $item['cantidad'];
                     $precio = (float) $item['precio_unitario'];
@@ -221,50 +265,48 @@ class PagoController extends Controller
                     DetallePedido::create([
                         'id_pedido'       => $pedido->id_pedido,
                         'id_variante'     => $variante->id_variante,
-
                         'nombre_producto' => $item['nombre_producto'] ?? $producto->nombre_producto,
                         'talla'           => $item['talla'] ?? $variante->talla,
                         'color'           => $item['color'] ?? $variante->color,
                         'sku'             => $item['sku'] ?? $variante->sku,
-
                         'cantidad'        => $cantidad,
                         'precio_unitario' => $precio,
-                        'subtotal'        => $precio * $cantidad,
+                        'subtotal'        => round($precio * $cantidad, 2),
                     ]);
 
                     $variante->decrement('stock', $cantidad);
                 }
 
-                if (!empty($data['id_cupon'])) {
-                    CuponUsado::firstOrCreate(
-                        [
-                            'id_cupon'   => $data['id_cupon'],
-                            'id_usuario' => $data['id_usuario'],
-                        ],
-                        [
-                            'id_pedido' => $pedido->id_pedido,
-                            'usado_en'  => now(),
-                        ]
-                    );
+                if ($cupon) {
+                    CuponUsado::create([
+                        'id_cupon' => $cupon->id_cupon,
+                        'id_usuario' => $data['id_usuario'],
+                        'id_pedido' => $pedido->id_pedido,
+                        'usado_en' => now(),
+                    ]);
                 }
 
-                $carrito = Carrito::where('id_usuario', $data['id_usuario'])->first();
+                $carrito = Carrito::where('id_usuario', $data['id_usuario'])
+                    ->lockForUpdate()
+                    ->first();
 
                 if ($carrito) {
-                    $carrito->detalles()->delete();
+                    $carrito->detalles()
+                        ->whereIn('id_variante', $idsVariantes)
+                        ->delete();
                 }
-
-                Cache::forget("checkout:{$referencia}");
-
-                Cache::put("checkout-pagado:{$referencia}", [
-                    'id_pedido'     => $pedido->id_pedido,
-                    'numero_pedido' => $pedido->numero_pedido,
-                    'total_pedido'  => (float) $pedido->total_pedido,
-                    'estado_pedido' => $pedido->estado_pedido,
-                ], now()->addDay());
 
                 return $pedido;
             });
+
+            Cache::forget("checkout:{$referencia}");
+
+            Cache::put("checkout-pagado:{$referencia}", [
+                'id_pedido'     => $pedido->id_pedido,
+                'numero_pedido' => $pedido->numero_pedido,
+                'total_pedido'  => (float) $pedido->total_pedido,
+                'estado_pedido' => $pedido->estado_pedido,
+            ], now()->addDay());
 
             Log::info('Pedido creado correctamente', [
                 'pedido_id' => $pedido->id_pedido,

@@ -143,16 +143,16 @@ class CheckoutApiController extends Controller
                 continue;
             }
 
-            $precio = round(
-                (float) ($producto->precio_oferta ?? $producto->precio),
-                2
-            );
-
             $cantidad = (int) $detalle->cantidad;
 
             if ($cantidad <= 0) {
                 continue;
             }
+
+            $precio = round(
+                (float) ($producto->precio_oferta ?? $producto->precio),
+                2
+            );
 
             $subtotal += $precio * $cantidad;
 
@@ -193,7 +193,11 @@ class CheckoutApiController extends Controller
             )->first();
 
             if ($cupon && $cupon->esValidoPara($usuario->id_usuario, $subtotal)) {
-                $descuento = round((float) $cupon->monto_cupon, 2);
+                $descuento = min(
+                    round((float) $cupon->monto_cupon, 2),
+                    $subtotal
+                );
+
                 $idCupon = $cupon->id_cupon;
             }
         }
@@ -248,31 +252,32 @@ class CheckoutApiController extends Controller
             now()->addHours(2)
         );
 
-        MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
-
-        $client = new PreferenceClient();
-
-        $preferenceData = [
-            'items' => $items,
-            'payer' => [
-                'name' => $usuario->nombres,
-                'email' => $usuario->correo,
-            ],
-            'back_urls' => [
-                'success' => route('pago.exito'),
-                'failure' => route('pago.fallo'),
-                'pending' => route('pago.pendiente'),
-            ],
-            'notification_url' => route('pago.webhook'),
-            'external_reference' => $referencia,
-            'payment_methods' => [
-                'installments' => 1,
-                'default_installments' => 1,
-            ],
-        ];
-
         try {
+            MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+
+            $client = new PreferenceClient();
+
+            $preferenceData = [
+                'items' => $items,
+                'payer' => [
+                    'name' => $usuario->nombres,
+                    'email' => $usuario->correo,
+                ],
+                'back_urls' => [
+                    'success' => route('pago.exito'),
+                    'failure' => route('pago.fallo'),
+                    'pending' => route('pago.pendiente'),
+                ],
+                'notification_url' => route('pago.webhook'),
+                'external_reference' => $referencia,
+                'payment_methods' => [
+                    'installments' => 1,
+                    'default_installments' => 1,
+                ],
+            ];
+
             $preference = $client->create($preferenceData);
+
         } catch (\Throwable $e) {
             Cache::forget("checkout:{$referencia}");
 
