@@ -55,37 +55,102 @@ class CarritoController extends Controller
 
     public function agregar(Request $request)
     {
-        $carrito = Carrito::where('id_usuario', $request->id_usuario)->first();
+        $request->validate([
+            'id_usuario' => 'required|integer|exists:users,id',
+            'id_variante' => 'required|integer',
+            'cantidad' => 'required|integer|min:1',
+        ]);
 
-        if (!$carrito) {
-            $carrito = Carrito::create(['id_usuario' => $request->id_usuario]);
-        }
+        try {
+            $resultado = \Illuminate\Support\Facades\DB::transaction(function () use ($request) {
+                $variante = ProductoVariante::with('producto')
+                    ->lockForUpdate()
+                    ->find($request->id_variante);
 
-        $variante = ProductoVariante::find($request->id_variante);
-        if (!$variante) {
+                if (!$variante) {
+                    return [
+                        'success' => false,
+                        'message' => 'La variante seleccionada ya no está disponible.',
+                        'status' => 404,
+                    ];
+                }
+
+                $producto = $variante->producto;
+
+                if (!$producto || !$producto->estado_producto) {
+                    return [
+                        'success' => false,
+                        'message' => 'Este producto ya no está disponible.',
+                        'status' => 409,
+                    ];
+                }
+
+                if ($variante->stock <= 0) {
+                    return [
+                        'success' => false,
+                        'message' => 'Esta variante ya no tiene stock disponible.',
+                        'status' => 409,
+                    ];
+                }
+
+                $carrito = Carrito::firstOrCreate([
+                    'id_usuario' => $request->id_usuario,
+                ]);
+
+                $detalle = DetalleCarrito::where('id_carrito', $carrito->id_carrito)
+                    ->where('id_variante', $variante->id_variante)
+                    ->lockForUpdate()
+                    ->first();
+
+                $cantidadActual = $detalle ? $detalle->cantidad : 0;
+                $cantidadSolicitada = (int) $request->cantidad;
+                $cantidadTotal = $cantidadActual + $cantidadSolicitada;
+
+                if ($cantidadTotal > $variante->stock) {
+                    return [
+                        'success' => false,
+                        'message' => 'No hay suficiente stock disponible. Stock actual: ' . $variante->stock . '.',
+                        'status' => 409,
+                    ];
+                }
+
+                if ($detalle) {
+                    $detalle->update([
+                        'cantidad' => $cantidadTotal,
+                    ]);
+                } else {
+                    DetalleCarrito::create([
+                        'id_carrito' => $carrito->id_carrito,
+                        'id_variante' => $variante->id_variante,
+                        'cantidad' => $cantidadSolicitada,
+                    ]);
+                }
+
+                $carrito->load($this->relations());
+
+                return [
+                    'success' => true,
+                    'data' => new CarritoResource($carrito),
+                ];
+            });
+
+            if (!$resultado['success']) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $resultado['message'],
+                ], $resultado['status']);
+            }
+
+            return response()->json([
+                'success' => true,
+                'data' => $resultado['data'],
+            ]);
+        } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Variante no encontrada',
-            ], 404);
+                'message' => 'No se pudo agregar el producto al carrito.',
+            ], 500);
         }
-
-        $detalle = DetalleCarrito::updateOrCreate(
-            [
-                'id_carrito'  => $carrito->id_carrito,
-                'id_variante' => $request->id_variante,
-            ],
-            [
-                'cantidad' => $request->cantidad,
-            ]
-        );
-
-        $carrito = Carrito::with($this->relations())
-            ->find($carrito->id_carrito);
-
-        return response()->json([
-            'success' => true,
-            'data'    => new CarritoResource($carrito),
-        ]);
     }
 
     public function actualizar(Request $request)
