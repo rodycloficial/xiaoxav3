@@ -16,9 +16,6 @@ use MercadoPago\Client\Preference\PreferenceClient;
 
 class CheckoutApiController extends Controller
 {
-    /**
-     * Obtener todos los departamentos.
-     */
     public function departamentos()
     {
         $departamentos = Departamento::orderBy('nombre_departamento')
@@ -30,9 +27,6 @@ class CheckoutApiController extends Controller
         return response()->json($departamentos);
     }
 
-    /**
-     * Obtener las provincias de un departamento.
-     */
     public function provincias(int $id_departamento)
     {
         $provincias = Provincia::where('id_departamento', $id_departamento)
@@ -46,9 +40,6 @@ class CheckoutApiController extends Controller
         return response()->json($provincias);
     }
 
-    /**
-     * Obtener los distritos de una provincia.
-     */
     public function distritos(int $id_provincia)
     {
         $distritos = Distrito::where('id_provincia', $id_provincia)
@@ -62,16 +53,13 @@ class CheckoutApiController extends Controller
         return response()->json($distritos);
     }
 
-    /**
-     * Crear la preferencia de pago.
-     */
     public function crearPreferencia(Request $request)
     {
         $request->validate([
-            'id_tipo_entrega'   => 'required|integer|in:1,2',
+            'id_tipo_entrega' => 'required|integer|in:1,2',
             'id_tipo_documento' => 'required|integer|exists:tipo_documento,id_tipo_documento',
-            'numero_documento'  => 'required|string|max:20',
-            'telefono'          => 'required|string|max:20',
+            'numero_documento' => 'required|string|max:20',
+            'telefono' => 'required|string|max:20',
 
             'id_departamento' => [
                 'required_if:id_tipo_entrega,2',
@@ -108,11 +96,7 @@ class CheckoutApiController extends Controller
             $idProvincia = (int) $request->id_provincia;
             $idDistrito = (int) $request->id_distrito;
 
-            // Comprobar que la provincia pertenezca al departamento seleccionado.
-            $provinciaValida = Provincia::where(
-                'id_provincia',
-                $idProvincia
-            )
+            $provinciaValida = Provincia::where('id_provincia', $idProvincia)
                 ->where('id_departamento', $idDepartamento)
                 ->exists();
 
@@ -123,11 +107,7 @@ class CheckoutApiController extends Controller
                 ], 422);
             }
 
-            // Comprobar que el distrito pertenezca a la provincia seleccionada.
-            $distritoValido = Distrito::where(
-                'id_distrito',
-                $idDistrito
-            )
+            $distritoValido = Distrito::where('id_distrito', $idDistrito)
                 ->where('id_provincia', $idProvincia)
                 ->exists();
 
@@ -138,12 +118,6 @@ class CheckoutApiController extends Controller
                 ], 422);
             }
         }
-
-        $usuario->update([
-            'id_tipo_documento' => $request->id_tipo_documento,
-            'numero_documento'  => $request->numero_documento,
-            'telefono'          => $request->telefono,
-        ]);
 
         $carrito = Carrito::with('detalles.variante.producto')
             ->where('id_usuario', $usuario->id_usuario)
@@ -164,24 +138,22 @@ class CheckoutApiController extends Controller
             $variante = $detalle->variante;
             $producto = $variante?->producto;
 
-            if (!$variante || !$producto) {
+            if (
+                !$variante ||
+                !$producto ||
+                !$producto->estado_producto ||
+                $variante->stock <= 0
+            ) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Uno de los productos de tu carrito ya no está disponible.',
+                    'message' => 'Hay un producto que ya no está disponible.',
                 ], 422);
             }
 
-            // Ignorar los productos agotados.
-            if ($variante->stock <= 0) {
-                continue;
-            }
-
-            // Si tiene stock, pero no alcanza para la cantidad solicitada,
-            // se debe informar al usuario.
             if ($variante->stock < $detalle->cantidad) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Stock insuficiente para: ' . $producto->nombre_producto,
+                    'message' => 'Hay un producto que ya no tiene suficiente stock.',
                 ], 422);
             }
 
@@ -194,27 +166,24 @@ class CheckoutApiController extends Controller
 
             $subtotal += $precio * $cantidad;
 
-            // Datos que se enviarán a Mercado Pago.
             $items[] = [
-                'title'       => 'Productos',
-                'quantity'    => $cantidad,
-                'unit_price'  => $precio,
+                'title' => 'Productos',
+                'quantity' => $cantidad,
+                'unit_price' => $precio,
                 'currency_id' => 'PEN',
             ];
 
-            // Copia de los datos del producto para el futuro historial.
             $itemsHistoricos[] = [
-                'id_variante'     => $variante->id_variante,
+                'id_variante' => $variante->id_variante,
                 'nombre_producto' => $producto->nombre_producto,
-                'talla'           => $variante->talla,
-                'color'           => $variante->color,
-                'sku'             => $variante->sku,
-                'cantidad'        => $cantidad,
+                'talla' => $variante->talla,
+                'color' => $variante->color,
+                'sku' => $variante->sku,
+                'cantidad' => $cantidad,
                 'precio_unitario' => $precio,
             ];
         }
 
-        // No permitir continuar si todos los productos están agotados.
         if (empty($items)) {
             return response()->json([
                 'success' => false,
@@ -224,7 +193,6 @@ class CheckoutApiController extends Controller
 
         $subtotal = round($subtotal, 2);
 
-        // Aplicar cupón.
         $descuento = 0;
         $idCupon = null;
 
@@ -242,7 +210,6 @@ class CheckoutApiController extends Controller
 
         $total = round(max(0, $subtotal - $descuento), 2);
 
-        // Ajustar los precios enviados a Mercado Pago para aplicar el descuento.
         if ($descuento > 0 && $subtotal > 0) {
             $factor = $total / $subtotal;
             $sumaAjustada = 0;
@@ -273,20 +240,16 @@ class CheckoutApiController extends Controller
         $referencia = 'CHK-' . $usuario->id_usuario . '-' . uniqid();
 
         $checkoutData = [
-            'id_usuario'      => $usuario->id_usuario,
-            'subtotal'        => $subtotal,
-            'descuento'       => $descuento,
-            'id_cupon'        => $idCupon,
-            'total'           => $total,
+            'id_usuario' => $usuario->id_usuario,
+            'subtotal' => $subtotal,
+            'descuento' => $descuento,
+            'id_cupon' => $idCupon,
+            'total' => $total,
             'id_tipo_entrega' => (int) $request->id_tipo_entrega,
-
-            // Guardar los identificadores que utiliza PagoController.
             'id_departamento' => $idDepartamento,
-            'id_provincia'    => $idProvincia,
-            'id_distrito'     => $idDistrito,
-
-            // Incluye los datos históricos capturados en este momento.
-            'items'           => $itemsHistoricos,
+            'id_provincia' => $idProvincia,
+            'id_distrito' => $idDistrito,
+            'items' => $itemsHistoricos,
         ];
 
         Cache::put(
@@ -294,18 +257,6 @@ class CheckoutApiController extends Controller
             $checkoutData,
             now()->addHours(2)
         );
-
-        \Log::info('Checkout API guardado', [
-            'referencia'       => $referencia,
-            'id_usuario'       => $usuario->id_usuario,
-            'subtotal'         => $subtotal,
-            'descuento'        => $descuento,
-            'total'             => $total,
-            'id_departamento'  => $idDepartamento,
-            'id_provincia'     => $idProvincia,
-            'id_distrito'      => $idDistrito,
-            'items_count'      => count($itemsHistoricos),
-        ]);
 
         MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
 
@@ -315,7 +266,7 @@ class CheckoutApiController extends Controller
             'items' => $items,
 
             'payer' => [
-                'name'  => $usuario->nombres,
+                'name' => $usuario->nombres,
                 'email' => $usuario->correo,
             ],
 
@@ -325,24 +276,18 @@ class CheckoutApiController extends Controller
                 'pending' => route('pago.pendiente'),
             ],
 
-            'notification_url'   => route('pago.webhook'),
+            'notification_url' => route('pago.webhook'),
             'external_reference' => $referencia,
 
             'payment_methods' => [
-                'installments'         => 1,
+                'installments' => 1,
                 'default_installments' => 1,
             ],
         ];
 
         try {
             $preference = $client->create($preferenceData);
-
         } catch (\Throwable $e) {
-            \Log::error('MP preferencia error', [
-                'msg'     => $e->getMessage(),
-                'usuario' => $usuario->id_usuario,
-            ]);
-
             Cache::forget("checkout:{$referencia}");
 
             return response()->json([
@@ -364,9 +309,6 @@ class CheckoutApiController extends Controller
         ]);
     }
 
-    /**
-     * Consultar el estado del pago.
-     */
     public function estadoPago(string $referencia)
     {
         $usuario = Auth::user();

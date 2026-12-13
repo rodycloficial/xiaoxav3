@@ -1,5 +1,4 @@
 <?php
-// app/Http/Controllers/Api/CarritoController.php
 
 namespace App\Http\Controllers\Api;
 
@@ -11,13 +10,10 @@ use App\Models\DetalleCarrito;
 use App\Models\ProductoVariante;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class CarritoController extends Controller
 {
-    /**
-     * Relations que se cargan SIEMPRE con el carrito.
-     * Incluye variantes.imagenes del producto para poder sacar la imagen principal.
-     */
     private function relations(): array
     {
         return [
@@ -26,7 +22,7 @@ class CarritoController extends Controller
             'detalles.variante.producto.categoria',
         ];
     }
-    
+
     public function obtener(Request $request)
     {
         $carrito = Carrito::where('id_usuario', $request->id_usuario)
@@ -35,7 +31,7 @@ class CarritoController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $carrito ? new CarritoResource($carrito) : null,
+            'data' => $carrito ? new CarritoResource($carrito) : null,
         ]);
     }
 
@@ -49,7 +45,7 @@ class CarritoController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => new CarritoResource($carrito),
+            'data' => new CarritoResource($carrito),
         ]);
     }
 
@@ -62,7 +58,7 @@ class CarritoController extends Controller
         ]);
 
         try {
-            $resultado = \Illuminate\Support\Facades\DB::transaction(function () use ($request) {
+            $resultado = DB::transaction(function () use ($request) {
                 $variante = ProductoVariante::with('producto')
                     ->lockForUpdate()
                     ->find($request->id_variante);
@@ -164,14 +160,16 @@ class CarritoController extends Controller
             ], 404);
         }
 
-        $detalle->update(['cantidad' => $request->cantidad]);
+        $detalle->update([
+            'cantidad' => $request->cantidad,
+        ]);
 
         $carrito = Carrito::with($this->relations())
             ->find($detalle->id_carrito);
 
         return response()->json([
             'success' => true,
-            'data'    => new CarritoResource($carrito),
+            'data' => new CarritoResource($carrito),
         ]);
     }
 
@@ -194,7 +192,7 @@ class CarritoController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $carrito ? new CarritoResource($carrito) : null,
+            'data' => $carrito ? new CarritoResource($carrito) : null,
         ]);
     }
 
@@ -211,7 +209,7 @@ class CarritoController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $carrito ? new CarritoResource($carrito) : null,
+            'data' => $carrito ? new CarritoResource($carrito) : null,
             'message' => 'Carrito limpiado',
         ]);
     }
@@ -228,55 +226,58 @@ class CarritoController extends Controller
         }
 
         $total = 0;
+
         foreach ($carrito->detalles as $detalle) {
-            $precio = $detalle->variante->producto->precio_oferta
-                   ?? $detalle->variante->producto->precio;
+            $producto = $detalle->variante?->producto;
+
+            if (!$producto) {
+                continue;
+            }
+
+            $precio = $producto->precio_oferta ?? $producto->precio;
             $total += $precio * $detalle->cantidad;
         }
 
         return response()->json([
             'success' => true,
-            'total'   => $total,
+            'total' => $total,
         ]);
     }
 
     public function verificarStock($idVariante, Request $request)
     {
-        $variante = ProductoVariante::find($idVariante);
+        $cantidad = max(1, (int) $request->input('cantidad', 1));
 
-        if (!$variante) {
+        $variante = ProductoVariante::with('producto')->find($idVariante);
+
+        if (!$variante || !$variante->producto) {
             return response()->json([
-                'success'    => false,
+                'success' => true,
                 'disponible' => false,
-            ], 404);
+                'message' => 'El producto ya no está disponible.',
+            ]);
         }
 
-        $disponible = $variante->stock >= ($request->cantidad ?? 1);
+        $disponible = (bool) $variante->producto->estado_producto
+            && $variante->stock >= $cantidad;
 
         return response()->json([
-            'success'    => true,
+            'success' => true,
             'disponible' => $disponible,
-            'stock'      => $variante->stock,
+            'stock' => $variante->stock,
+            'message' => $disponible
+                ? null
+                : 'El producto ya no está disponible.',
         ]);
     }
 
-    // ══════════════════════════════════════════════════════════
-    // CUPONES
-    // ══════════════════════════════════════════════════════════
-
-    /**
-     * Lista los cupones disponibles.
-     * - Si el usuario está logueado: solo los que NO ha usado
-     * - Si NO está logueado: todos los activos y vigentes
-     */
     public function cuponesDisponibles()
     {
-        $idUsuario = Auth::id(); // null si no está logueado
+        $idUsuario = Auth::id();
 
         $query = Cupon::where('estado_cupon', 1)
             ->where('fecha_vencimiento', '>=', now());
 
-        // Solo excluir los usados si hay usuario logueado
         if ($idUsuario) {
             $query->whereDoesntHave('usos', function ($q) use ($idUsuario) {
                 $q->where('id_usuario', $idUsuario);
@@ -288,17 +289,17 @@ class CarritoController extends Controller
             ->get()
             ->map(function ($cupon) {
                 return [
-                    'id_cupon'          => $cupon->id_cupon,
-                    'codigo'            => $cupon->codigo_cupon,
-                    'monto'             => (float) $cupon->monto_cupon,
-                    'monto_minimo'      => (float) $cupon->monto_compra_minima,
+                    'id_cupon' => $cupon->id_cupon,
+                    'codigo' => $cupon->codigo_cupon,
+                    'monto' => (float) $cupon->monto_cupon,
+                    'monto_minimo' => (float) $cupon->monto_compra_minima,
                     'fecha_vencimiento' => $cupon->fecha_vencimiento->format('Y-m-d'),
                 ];
             });
 
         return response()->json([
             'success' => true,
-            'data'    => $cupones,
+            'data' => $cupones,
         ]);
     }
 
@@ -309,7 +310,7 @@ class CarritoController extends Controller
         ]);
 
         $idUsuario = Auth::id();
-        $codigo    = strtoupper(trim($request->codigo_cupon));
+        $codigo = strtoupper(trim($request->codigo_cupon));
 
         $cupon = Cupon::where('codigo_cupon', $codigo)->first();
 
@@ -332,9 +333,15 @@ class CarritoController extends Controller
         }
 
         $subtotal = 0;
+
         foreach ($carrito->detalles as $detalle) {
-            $producto  = $detalle->variante->producto;
-            $precio    = $producto->precio_oferta ?? $producto->precio;
+            $producto = $detalle->variante?->producto;
+
+            if (!$producto) {
+                continue;
+            }
+
+            $precio = $producto->precio_oferta ?? $producto->precio;
             $subtotal += $precio * $detalle->cantidad;
         }
 
@@ -359,25 +366,29 @@ class CarritoController extends Controller
         }
 
         session([
-            'cupon_id'        => $cupon->id_cupon,
-            'cupon_codigo'    => $cupon->codigo_cupon,
+            'cupon_id' => $cupon->id_cupon,
+            'cupon_codigo' => $cupon->codigo_cupon,
             'cupon_descuento' => (float) $cupon->monto_cupon,
         ]);
 
         return response()->json([
-            'success'     => true,
-            'message'     => 'Cupón aplicado correctamente.',
-            'id_cupon'    => $cupon->id_cupon,
-            'codigo'      => $cupon->codigo_cupon,
-            'descuento'   => (float) $cupon->monto_cupon,
-            'subtotal'    => (float) $subtotal,
+            'success' => true,
+            'message' => 'Cupón aplicado correctamente.',
+            'id_cupon' => $cupon->id_cupon,
+            'codigo' => $cupon->codigo_cupon,
+            'descuento' => (float) $cupon->monto_cupon,
+            'subtotal' => (float) $subtotal,
             'nuevo_total' => (float) max(0, $subtotal - $cupon->monto_cupon),
         ]);
     }
 
     public function quitarCupon()
     {
-        session()->forget(['cupon_id', 'cupon_codigo', 'cupon_descuento']);
+        session()->forget([
+            'cupon_id',
+            'cupon_codigo',
+            'cupon_descuento',
+        ]);
 
         return response()->json([
             'success' => true,
