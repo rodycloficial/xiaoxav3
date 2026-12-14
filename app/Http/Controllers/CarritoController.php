@@ -66,7 +66,10 @@ class CarritoController extends Controller
         $cantidad = max(1, (int) ($request->cantidad ?? 1));
 
         if ($idVariante <= 0) {
-            return redirect()->back();
+            return redirect()->back()->with(
+                'error',
+                'Producto no disponible temporalmente'
+            );
         }
 
         $variante = ProductoVariante::with([
@@ -80,7 +83,10 @@ class CarritoController extends Controller
             (int) $variante->id_producto !== (int) $id ||
             (int) $variante->producto->estado_producto !== 1
         ) {
-            return redirect()->back();
+            return redirect()->back()->with(
+                'error',
+                'Producto no disponible temporalmente'
+            );
         }
 
         $stocks = $this->reservas->obtenerStockDisponibleVariantes([
@@ -93,7 +99,10 @@ class CarritoController extends Controller
         );
 
         if ($stockDisponible <= 0) {
-            return redirect()->back();
+            return redirect()->back()->with(
+                'error',
+                'Producto no disponible temporalmente'
+            );
         }
 
         $carritoExistente = Carrito::where('id_usuario', Auth::id())->first();
@@ -117,7 +126,10 @@ class CarritoController extends Controller
         );
 
         if ($cantidadDisponibleParaAgregar <= 0) {
-            return redirect()->back();
+            return redirect()->back()->with(
+                'error',
+                'Producto no disponible temporalmente'
+            );
         }
 
         $cantidadAgregar = min(

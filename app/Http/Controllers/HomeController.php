@@ -35,23 +35,18 @@ class HomeController extends Controller
             ->obtenerStockDisponibleVariantes($idsVariantes);
 
         foreach ($productos as $producto) {
+            $productoActivo = (bool) $producto->estado_producto;
             $stockTotalDisponible = 0;
 
             foreach ($producto->variantes as $variante) {
-                $stockDisponible = max(
-                    0,
-                    (int) ($disponibilidad[$variante->id_variante] ?? 0)
-                );
+                $stockReal = (int) $variante->stock;
 
-                $variante->setAttribute(
-                    'stock_real',
-                    (int) $variante->stock
-                );
+                $stockDisponible = $productoActivo
+                    ? max(0, (int) ($disponibilidad[$variante->id_variante] ?? 0))
+                    : 0;
 
-                $variante->setAttribute(
-                    'stock_disponible',
-                    $stockDisponible
-                );
+                $variante->setAttribute('stock_real', $stockReal);
+                $variante->setAttribute('stock_disponible', $stockDisponible);
 
                 $stockTotalDisponible += $stockDisponible;
             }
@@ -63,8 +58,7 @@ class HomeController extends Controller
 
             $producto->setAttribute(
                 'disponible',
-                (bool) $producto->estado_producto
-                    && $stockTotalDisponible > 0
+                $productoActivo && $stockTotalDisponible > 0
             );
         }
     }

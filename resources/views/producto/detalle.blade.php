@@ -363,6 +363,7 @@
     const isAuth = {{ Auth::check() ? 'true' : 'false' }};
     const variantesConImagenes = @json($variantesConImagenes);
     const todasLasImagenesJs = @json($todasLasImagenes);
+    const errorServidor = @json(session('error'));
 
     let colorSeleccionado = "";
     let tallaSeleccionada = "";
@@ -658,6 +659,8 @@
     function mostrarToast(mensaje) {
         const toast = document.getElementById('toast-error');
 
+        if (!toast || !mensaje) return;
+
         toast.textContent = mensaje;
         toast.classList.remove('opacity-0');
         toast.classList.add('opacity-100');
@@ -692,6 +695,10 @@
                 btn.disabled = true;
                 btn.classList.add('talla-bloqueada');
             });
+        }
+
+        if (errorServidor) {
+            mostrarToast(errorServidor);
         }
     });
 </script>
