@@ -39,7 +39,7 @@
 
                 @if(!$disponible && !$seccionNoDisponibleMostrada)
 
-                    <div data-no-disponible-heading class="pt-2 pb-2 mb-2">
+                    <div data-no-disponible-heading class="pt-2 pb-2 mb-2 pl-2.5">
                         <h3 class="text-base font-semibold text-gray-700">
                             No disponible
                         </h3>
@@ -62,7 +62,7 @@
                             <a href="{{ route('producto.show', $detalles['id_producto'] ?? '') }}"
                                class="shrink-0 self-center">
                         @else
-                            <div class="shrink-0 self-center cursor-default select-none">
+                            <div class="shrink-0 self-center cursor-default select-none opacity-[0.45]">
                         @endif
 
                             @if(!empty($detalles['imagen']))
@@ -83,7 +83,7 @@
 
                         <div class="flex flex-col justify-between flex-1 min-w-0 pr-2 sm:pr-4">
 
-                            <div class="min-w-0">
+                            <div class="min-w-0 {{ !$disponible ? 'opacity-[0.45]' : '' }}">
 
                                 @if($disponible)
                                     <a href="{{ route('producto.show', $detalles['id_producto'] ?? '') }}"
@@ -116,7 +116,7 @@
 
                             <div class="flex items-center mt-3">
 
-                                <div class="selector-cantidad flex items-center w-max shrink-0 border border-gray-400 rounded-md overflow-hidden {{ !$disponible ? 'cursor-default select-none' : '' }}">
+                                <div class="selector-cantidad flex items-center w-max shrink-0 border border-gray-400 rounded-md overflow-hidden {{ !$disponible ? 'cursor-default select-none opacity-[0.45]' : '' }}">
 
                                     @if($disponible)
                                         <button type="button"
@@ -165,11 +165,11 @@
 
                             @if(!empty($detalles['precio_oferta']))
 
-                                <span class="{{ $disponible ? 'bg-red-500 text-white' : 'bg-neutral-400 text-white' }} text-[10px] sm:text-xs font-semibold leading-none px-1.5 py-1 rounded">
+                                <span class="{{ $disponible ? 'bg-red-500' : 'bg-neutral-400' }} text-white text-[10px] sm:text-xs font-semibold leading-none px-1.5 py-1 rounded">
                                     -{{ abs($detalles['descuento'] ?? 50) }}%
                                 </span>
 
-                                <span class="text-xs sm:text-sm font-semibold text-gray-500 line-through">
+                                <span class="text-xs sm:text-sm font-semibold text-gray-500 line-through {{ !$disponible ? 'opacity-[0.45]' : '' }}">
                                     S/ {{ number_format($detalles['precio_normal'], 2) }}
                                 </span>
 
@@ -179,7 +179,7 @@
 
                             @else
 
-                                <span class="text-sm sm:text-base font-semibold text-gray-900">
+                                <span class="text-sm sm:text-base font-semibold {{ $disponible ? 'text-gray-900' : 'text-gray-600' }}">
                                     S/ {{ number_format($detalles['precio'], 2) }}
                                 </span>
 
@@ -227,9 +227,7 @@
 
                         <button type="submit"
                                 id="btn-ir-pagar"
-                                class="flex items-center justify-center w-full rounded-full py-4 text-[14px] font-semibold transition-all uppercase
-                                       {{ $total > 0 ? 'bg-gray-900 text-white' : 'bg-gray-400 text-white opacity-70' }}"
-                                {{ $total <= 0 ? 'disabled' : '' }}>
+                                class="flex items-center justify-center w-full rounded-full py-4 text-[14px] font-semibold transition-all uppercase bg-gray-900 text-white">
                             Ir a pagar
                         </button>
 
@@ -272,11 +270,9 @@
          aria-live="assertive"
          class="fixed bottom-6 left-1/2 z-[9999] w-[calc(100%-32px)] max-w-md -translate-x-1/2 translate-y-4 opacity-0 pointer-events-none transition-all duration-300">
 
-        <div class="flex items-center gap-3 rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
+        <div class="flex items-center justify-center rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
 
-            <x-heroicon-o-exclamation-circle class="w-6 h-6 shrink-0 text-white" />
-
-            <p class="text-sm font-medium leading-relaxed">
+            <p class="text-sm font-medium leading-relaxed text-center">
                 {{ session('error') }}
             </p>
 
@@ -437,27 +433,6 @@
         if (totalEl) {
             totalEl.textContent = 'S/ ' + total.toFixed(2);
         }
-
-        actualizarBotonPago();
-    }
-
-    function actualizarBotonPago() {
-        const totalEl = document.querySelector('.total-global');
-        const boton = document.getElementById('btn-ir-pagar');
-
-        if (!totalEl || !boton) return;
-
-        const total = parseFloat(
-            (totalEl.textContent || '').replace('S/', '').trim()
-        ) || 0;
-
-        boton.disabled = total <= 0;
-
-        if (total <= 0) {
-            boton.className = 'flex items-center justify-center w-full rounded-full py-4 text-[14px] font-semibold transition-all uppercase bg-gray-400 text-white opacity-70';
-        } else {
-            boton.className = 'flex items-center justify-center w-full rounded-full py-4 text-[14px] font-semibold transition-all uppercase bg-gray-900 text-white';
-        }
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -484,10 +459,7 @@
 
         if (form && boton) {
             form.addEventListener('submit', function () {
-                if (boton.disabled) return;
-
-                boton.disabled = true;
-                boton.textContent = 'Verificando disponibilidad...';
+                boton.textContent = 'Procesando...';
                 boton.classList.add('opacity-70', 'cursor-wait');
             });
         }

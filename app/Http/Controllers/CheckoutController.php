@@ -161,7 +161,7 @@ class CheckoutController extends Controller
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
-                    'No tienes productos disponibles para realizar la compra.'
+                    'No tienes productos disponibles para comprar.'
                 );
         }
 
@@ -241,7 +241,7 @@ class CheckoutController extends Controller
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
-                    'No tienes productos disponibles para realizar la compra.'
+                    'No tienes productos disponibles para comprar.'
                 );
         }
 
