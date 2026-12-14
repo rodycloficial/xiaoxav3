@@ -730,20 +730,6 @@
         if (!colorSeleccionado || !talla || !varianteId) {
             e.preventDefault();
             mostrarToast('Debes seleccionar un color y una talla disponibles.');
-            return;
-        }
-
-        const variante = variantes.find(v =>
-            String(v.id_variante) === String(varianteId)
-        );
-
-        if (
-            !variante ||
-            !varianteTieneStock(variante) ||
-            unidadesParaAgregar(variante) < cantidad
-        ) {
-            e.preventDefault();
-            mostrarToast('La cantidad seleccionada ya no está disponible. Actualiza la página.');
         }
     });
 
