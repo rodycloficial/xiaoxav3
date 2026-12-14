@@ -126,9 +126,7 @@ class CuponController extends Controller
             'fecha_vencimiento.date'     => 'La fecha de vencimiento no es válida.',
         ]);
 
-        if ($request->has('estado_cupon')) {
-            $data['estado_cupon'] = $request->estado_cupon;
-        }
+        $data['estado_cupon'] = $request->boolean('estado_cupon');
 
         $cupon->update($data);
 
