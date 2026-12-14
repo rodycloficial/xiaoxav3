@@ -161,25 +161,25 @@
 
                         </div>
 
-                        <div class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center justify-end gap-1.5 sm:gap-2 whitespace-nowrap cursor-default select-none">
+                        <div class="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 flex items-center justify-end gap-1.5 sm:gap-2 whitespace-nowrap cursor-default select-none {{ !$disponible ? 'opacity-[0.45]' : '' }}">
 
                             @if(!empty($detalles['precio_oferta']))
 
-                                <span class="{{ $disponible ? 'bg-red-500' : 'bg-neutral-400' }} text-white text-[10px] sm:text-xs font-semibold leading-none px-1.5 py-1 rounded">
+                                <span class="bg-red-500 text-white text-[10px] sm:text-xs font-semibold leading-none px-1.5 py-1 rounded">
                                     -{{ abs($detalles['descuento'] ?? 50) }}%
                                 </span>
 
-                                <span class="text-xs sm:text-sm font-semibold text-gray-500 line-through {{ !$disponible ? 'opacity-[0.45]' : '' }}">
+                                <span class="text-xs sm:text-sm font-semibold text-gray-500 line-through">
                                     S/ {{ number_format($detalles['precio_normal'], 2) }}
                                 </span>
 
-                                <span class="text-sm sm:text-base font-semibold {{ $disponible ? 'text-red-500' : 'text-gray-600' }}">
+                                <span class="text-sm sm:text-base font-semibold text-red-500">
                                     S/ {{ number_format($detalles['precio'], 2) }}
                                 </span>
 
                             @else
 
-                                <span class="text-sm sm:text-base font-semibold {{ $disponible ? 'text-gray-900' : 'text-gray-600' }}">
+                                <span class="text-sm sm:text-base font-semibold text-gray-900">
                                     S/ {{ number_format($detalles['precio'], 2) }}
                                 </span>
 
@@ -270,9 +270,9 @@
          aria-live="assertive"
          class="fixed bottom-6 left-1/2 z-[9999] w-[calc(100%-32px)] max-w-md -translate-x-1/2 translate-y-4 opacity-0 pointer-events-none transition-all duration-300">
 
-        <div class="flex items-center justify-center rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
+        <div class="flex items-center justify-start rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
 
-            <p class="text-sm font-medium leading-relaxed text-center">
+            <p class="w-full text-left text-sm font-medium leading-relaxed">
                 {{ session('error') }}
             </p>
 
