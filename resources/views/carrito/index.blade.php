@@ -467,7 +467,7 @@
         if (form && boton) {
             form.addEventListener('submit', function () {
                 boton.textContent = 'Procesando...';
-                boton.classList.add('opacity-70', 'cursor-wait');
+                boton.classList.add('opacity-70');
             });
         }
     });
