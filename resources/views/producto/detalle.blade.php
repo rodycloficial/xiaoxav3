@@ -41,9 +41,6 @@
         return $luminancia > 230;
     };
 
-    $productoDisponible = (bool) $producto->estado_producto
-        && (int) ($producto->stock_disponible ?? 0) > 0;
-
     $variantesConImagenes = $producto->variantes->map(function ($v) {
         return [
             'id_variante' => $v->id_variante,
@@ -160,112 +157,82 @@
                 </div>
             @endif
 
-            @if(!$productoDisponible)
-                <div class="py-5">
-                    <p class="text-sm font-semibold text-red-600">
-                        Producto agotado temporalmente.
-                    </p>
-                </div>
-            @else
-
-                @if(count($coloresUnicos) > 0)
-                    <div class="py-4">
-                        <div class="flex items-baseline gap-2 mb-3">
-                            <p class="text-sm font-bold text-gray-900">Color:</p>
-                            <span id="color-seleccionado" class="text-sm text-gray-700"></span>
-                        </div>
-
-                        <div class="flex flex-wrap gap-3">
-                            @foreach($coloresUnicos as $c)
-                                <button type="button"
-                                        onclick="seleccionarColor(this, {{ Illuminate\Support\Js::from($c['nombre']) }})"
-                                        class="color-btn w-10 h-10 rounded-full transition-all box-border {{ $esColorClaro($c['hex']) ? 'color-claro' : '' }}"
-                                        style="--color: {{ $c['hex'] }}; background-color: var(--color);"
-                                        data-color="{{ $c['nombre'] }}"
-                                        data-color-hex="{{ $c['hex'] }}"
-                                        data-claro="{{ $esColorClaro($c['hex']) ? '1' : '0' }}"
-                                        title="{{ $c['nombre'] }}">
-                                </button>
-                            @endforeach
-                        </div>
-                    </div>
-                @endif
-
+            @if(count($coloresUnicos) > 0)
                 <div class="py-4">
-                    <p class="text-sm font-bold mb-3">Talla:</p>
+                    <div class="flex items-baseline gap-2 mb-3">
+                        <p class="text-sm font-bold text-gray-900">Color:</p>
+                        <span id="color-seleccionado" class="text-sm text-gray-700"></span>
+                    </div>
 
-                    <div class="flex flex-wrap gap-2">
-                        @foreach($tallas as $talla)
+                    <div class="flex flex-wrap gap-3">
+                        @foreach($coloresUnicos as $c)
                             <button type="button"
-                                    onclick="selectTalla(this)"
-                                    class="talla-btn w-12 h-9 border-2 border-gray-400 rounded-lg text-sm font-semibold text-gray-900 bg-white"
-                                    data-talla="{{ $talla }}">
-                                {{ $talla }}
+                                    onclick="seleccionarColor(this, {{ Illuminate\Support\Js::from($c['nombre']) }})"
+                                    class="color-btn w-10 h-10 rounded-full transition-all box-border {{ $esColorClaro($c['hex']) ? 'color-claro' : '' }}"
+                                    style="--color: {{ $c['hex'] }}; background-color: var(--color);"
+                                    data-color="{{ $c['nombre'] }}"
+                                    data-color-hex="{{ $c['hex'] }}"
+                                    data-claro="{{ $esColorClaro($c['hex']) ? '1' : '0' }}"
+                                    title="{{ $c['nombre'] }}">
                             </button>
                         @endforeach
                     </div>
-
-                    <p id="toast-error" class="text-xs text-red-600 mt-1.5 font-medium opacity-0 transition-opacity duration-300 pointer-events-none"></p>
-                </div>
-
-                <div class="pt-2 pb-6">
-                    <form id="form-carrito" action="{{ route('carrito.add', $producto->id_producto) }}" method="POST">
-                        @csrf
-
-                        <input type="hidden" name="color" id="input-color">
-                        <input type="hidden" name="talla" id="input-talla">
-                        <input type="hidden" name="id_variante" id="input-variante">
-                        <input type="hidden" name="cantidad" id="input-cantidad" value="1">
-
-                        <div class="flex items-center gap-3">
-                            <div id="quantity-controls" class="flex items-center border-2 border-gray-400 rounded-lg overflow-hidden transition-all">
-                                <button type="button" id="btn-minus" onclick="disminuirCantidad()" disabled
-                                        class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
-                                    <x-heroicon-o-minus class="w-4 h-4" />
-                                </button>
-
-                                <span id="cantidad-display" class="w-8 text-center text-sm font-semibold">1</span>
-
-                                <button type="button" id="btn-plus" onclick="aumentarCantidad()" disabled
-                                        class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
-                                    <x-heroicon-o-plus class="w-4 h-4" />
-                                </button>
-                            </div>
-
-                            <button type="submit"
-                                    id="btn-agregar-carrito"
-                                    class="flex-1 bg-gray-900 text-white rounded-lg h-11 text-xs font-bold uppercase tracking-wider hover:bg-gray-800 active:scale-[0.99] transition-all">
-                                Agregar a la bolsa
-                            </button>
-                        </div>
-                    </form>
                 </div>
             @endif
+
+            <div class="py-4">
+                <p class="text-sm font-bold mb-3">Talla:</p>
+
+                <div class="flex flex-wrap gap-2">
+                    @foreach($tallas as $talla)
+                        <button type="button"
+                                onclick="selectTalla(this)"
+                                class="talla-btn w-12 h-9 border-2 border-gray-400 rounded-lg text-sm font-semibold text-gray-900 bg-white"
+                                data-talla="{{ $talla }}">
+                            {{ $talla }}
+                        </button>
+                    @endforeach
+                </div>
+
+                <p id="toast-error" class="text-xs text-red-600 mt-1.5 font-medium opacity-0 transition-opacity duration-300 pointer-events-none"></p>
+            </div>
+
+            <div class="pt-2 pb-6">
+                <form id="form-carrito" action="{{ route('carrito.add', $producto->id_producto) }}" method="POST">
+                    @csrf
+
+                    <input type="hidden" name="color" id="input-color">
+                    <input type="hidden" name="talla" id="input-talla">
+                    <input type="hidden" name="id_variante" id="input-variante">
+                    <input type="hidden" name="cantidad" id="input-cantidad" value="1">
+
+                    <div class="flex items-center gap-3">
+                        <div id="quantity-controls" class="flex items-center border-2 border-gray-400 rounded-lg overflow-hidden transition-all">
+                            <button type="button" id="btn-minus" onclick="disminuirCantidad()" disabled
+                                    class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
+                                <x-heroicon-o-minus class="w-4 h-4" />
+                            </button>
+
+                            <span id="cantidad-display" class="w-8 text-center text-sm font-semibold">1</span>
+
+                            <button type="button" id="btn-plus" onclick="aumentarCantidad()" disabled
+                                    class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
+                                <x-heroicon-o-plus class="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <button type="submit"
+                                id="btn-agregar-carrito"
+                                class="flex-1 bg-gray-900 text-white rounded-lg h-11 text-xs font-bold uppercase tracking-wider hover:bg-gray-800 active:scale-[0.99] transition-all">
+                            Agregar a la bolsa
+                        </button>
+                    </div>
+                </form>
+            </div>
 
         </div>
     </div>
 </main>
-
-@if(session('error'))
-    <div id="toast-producto-no-disponible"
-         role="alert"
-         aria-live="assertive"
-         class="fixed bottom-6 left-1/2 z-[9999] w-[calc(100%-32px)] max-w-md -translate-x-1/2 translate-y-4 opacity-0 pointer-events-none transition-all duration-300">
-
-        <div class="flex items-center justify-between gap-4 rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
-            <p class="flex-1 text-left text-sm font-medium leading-relaxed">
-                {{ session('error') }}
-            </p>
-
-            <button type="button"
-                    onclick="cerrarToastProducto()"
-                    aria-label="Cerrar mensaje"
-                    class="shrink-0 flex items-center justify-center text-white/80 hover:text-white transition-colors">
-                <x-heroicon-o-x-mark class="w-5 h-5" />
-            </button>
-        </div>
-    </div>
-@endif
 
 @endsection
 
@@ -338,12 +305,6 @@
         box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08), inset 0 0 0 4px var(--color), inset 0 0 0 5.5px #aaa;
     }
 
-    .color-btn:disabled {
-        opacity: 0.35;
-        cursor: not-allowed;
-        filter: grayscale(1);
-    }
-
     .talla-btn {
         box-sizing: border-box;
         font-weight: 600;
@@ -400,7 +361,6 @@
     const variantes = @json($producto->variantes);
     const enCarrito = @json($enCarrito ?? []);
     const isAuth = {{ Auth::check() ? 'true' : 'false' }};
-    const productoDisponible = @json($productoDisponible);
     const variantesConImagenes = @json($variantesConImagenes);
     const todasLasImagenesJs = @json($todasLasImagenes);
 
@@ -413,7 +373,7 @@
     function stockDisponibleVariante(variante) {
         return Math.max(
             0,
-            parseInt(variante.stock_disponible ?? variante.stock) || 0
+            parseInt(variante?.stock_disponible ?? variante?.stock) || 0
         );
     }
 
@@ -559,8 +519,6 @@
     }
 
     function seleccionarColor(elemento, nombre) {
-        if (elemento.disabled) return;
-
         colorSeleccionado = nombre;
 
         document.getElementById('color-seleccionado').innerText = nombre;
@@ -675,20 +633,6 @@
         actualizarControlesCantidad();
     }
 
-    function bloquearColoresSinStock() {
-        document.querySelectorAll('.color-btn').forEach(btn => {
-            const color = (btn.dataset.color || '').trim().toLowerCase();
-
-            const tieneDisponibilidad = variantes.some(v =>
-                v.color &&
-                v.color.trim().toLowerCase() === color &&
-                varianteTieneStock(v)
-            );
-
-            btn.disabled = !tieneDisponibilidad;
-        });
-    }
-
     function aumentarCantidad() {
         if (cantidad >= stockMaximo) return;
 
@@ -733,49 +677,21 @@
         }
     });
 
-    function cerrarToastProducto() {
-        const toast = document.getElementById('toast-producto-no-disponible');
-
-        if (!toast) return;
-
-        toast.classList.remove('opacity-100', 'translate-y-0');
-        toast.classList.add('opacity-0', 'translate-y-4', 'pointer-events-none');
-    }
-
     document.addEventListener('DOMContentLoaded', function () {
         actualizarFlechas();
 
-        if (productoDisponible) {
-            bloquearColoresSinStock();
+        const primerColor = document.querySelector('.color-btn');
 
-            const primerColorDisponible = Array.from(
-                document.querySelectorAll('.color-btn')
-            ).find(btn => !btn.disabled);
-
-            if (primerColorDisponible) {
-                seleccionarColor(
-                    primerColorDisponible,
-                    primerColorDisponible.dataset.color
-                );
-            } else {
-                document.querySelectorAll('.talla-btn').forEach(btn => {
-                    btn.disabled = true;
-                    btn.classList.add('talla-bloqueada');
-                });
-            }
-        }
-
-        const toast = document.getElementById('toast-producto-no-disponible');
-
-        if (toast) {
-            requestAnimationFrame(() => {
-                toast.classList.remove('opacity-0', 'translate-y-4', 'pointer-events-none');
-                toast.classList.add('opacity-100', 'translate-y-0');
+        if (primerColor) {
+            seleccionarColor(
+                primerColor,
+                primerColor.dataset.color
+            );
+        } else {
+            document.querySelectorAll('.talla-btn').forEach(btn => {
+                btn.disabled = true;
+                btn.classList.add('talla-bloqueada');
             });
-
-            setTimeout(() => {
-                cerrarToastProducto();
-            }, 3500);
         }
     });
 </script>
