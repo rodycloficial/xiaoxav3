@@ -6,11 +6,109 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductoResource;
 use App\Http\Resources\VarianteResource;
 use App\Models\Producto;
+use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 class ProductoController extends Controller
 {
+    public function __construct(
+        private ReservaStockService $reservas
+    ) {
+    }
+
+    private function adjuntarDisponibilidad(Collection $productos): Collection
+    {
+        $idsVariantes = $productos
+            ->flatMap(fn ($producto) => $producto->variantes->pluck('id_variante'))
+            ->unique()
+            ->values()
+            ->all();
+
+        $stocks = $this->reservas->obtenerStockDisponibleVariantes($idsVariantes);
+
+        foreach ($productos as $producto) {
+            foreach ($producto->variantes as $variante) {
+                $variante->setAttribute(
+                    'stock_disponible',
+                    max(0, (int) ($stocks[$variante->id_variante] ?? 0))
+                );
+            }
+
+            $producto->setAttribute(
+                'stock_disponible',
+                $producto->variantes->sum(
+                    fn ($variante) => (int) $variante->stock_disponible
+                )
+            );
+        }
+
+        return $productos;
+    }
+
+    private function paginarDisponibles(
+        $query,
+        Request $request,
+        ?callable $filtroVariantes = null
+    ): LengthAwarePaginator {
+        $productos = $query->get();
+
+        $this->adjuntarDisponibilidad($productos);
+
+        $productos = $productos->filter(function ($producto) use ($filtroVariantes) {
+            if ((int) $producto->estado_producto !== 1) {
+                return false;
+            }
+
+            if ((int) $producto->stock_disponible <= 0) {
+                return false;
+            }
+
+            if ($filtroVariantes !== null) {
+                return $producto->variantes->contains(
+                    fn ($variante) =>
+                        (int) $variante->stock_disponible > 0
+                        && $filtroVariantes($variante)
+                );
+            }
+
+            return true;
+        })->values();
+
+        $pagina = max(1, (int) $request->get('page', 1));
+        $limite = min(100, max(1, (int) $request->get('limit', 10)));
+
+        $total = $productos->count();
+
+        $elementos = $productos
+            ->forPage($pagina, $limite)
+            ->values();
+
+        return new LengthAwarePaginator(
+            $elementos,
+            $total,
+            $limite,
+            $pagina,
+            [
+                'path' => $request->url(),
+                'query' => $request->query(),
+            ]
+        );
+    }
+
+    private function respuestaPaginada(LengthAwarePaginator $productos)
+    {
+        return response()->json([
+            'success' => true,
+            'data' => ProductoResource::collection($productos),
+            'current_page' => $productos->currentPage(),
+            'last_page' => $productos->lastPage(),
+            'total' => $productos->total(),
+        ]);
+    }
+
     public function index(Request $request)
     {
         $query = Producto::activos()
@@ -28,20 +126,6 @@ class ProductoController extends Controller
             }
         }
 
-        if ($request->filled('talla')) {
-            $query->whereHas('variantes', function ($q) use ($request) {
-                $q->where('talla', $request->talla)
-                  ->where('stock', '>', 0);
-            });
-        }
-
-        if ($request->filled('color')) {
-            $query->whereHas('variantes', function ($q) use ($request) {
-                $q->where('color', $request->color)
-                  ->where('stock', '>', 0);
-            });
-        }
-
         if ($request->filled('busqueda')) {
             $query->buscar($request->busqueda);
         }
@@ -50,38 +134,52 @@ class ProductoController extends Controller
             $query->enOferta();
         }
 
-        $esNuevo = $request->boolean('nuevo');
-
-        if ($request->boolean('con_stock', true)) {
-            $query->conStock();
-        }
-
-        if ($esNuevo) {
+        if ($request->boolean('nuevo')) {
             $query->orderBy('created_at', 'desc');
         } else {
             $orden = $request->get('orden', 'created_at');
             $direccion = $request->get('direccion', 'desc');
 
-            $ordenPermitido = ['created_at', 'nombre_producto', 'precio', 'id_producto'];
-            if (!in_array($orden, $ordenPermitido)) {
+            $ordenPermitido = [
+                'created_at',
+                'nombre_producto',
+                'precio',
+                'id_producto',
+            ];
+
+            if (!in_array($orden, $ordenPermitido, true)) {
                 $orden = 'created_at';
             }
-            if (!in_array($direccion, ['asc', 'desc'])) {
+
+            if (!in_array($direccion, ['asc', 'desc'], true)) {
                 $direccion = 'desc';
             }
 
             $query->orderBy($orden, $direccion);
         }
 
-        $productos = $query->paginate($request->get('limit', 10));
+        $filtroVariantes = null;
 
-        return response()->json([
-            'success'      => true,
-            'data'         => ProductoResource::collection($productos),
-            'current_page' => $productos->currentPage(),
-            'last_page'    => $productos->lastPage(),
-            'total'        => $productos->total(),
-        ]);
+        if ($request->filled('talla') || $request->filled('color')) {
+            $talla = $request->get('talla');
+            $color = $request->get('color');
+
+            $filtroVariantes = function ($variante) use ($talla, $color) {
+                if ($talla !== null && $variante->talla !== $talla) {
+                    return false;
+                }
+
+                if ($color !== null && $variante->color !== $color) {
+                    return false;
+                }
+
+                return true;
+            };
+        }
+
+        return $this->respuestaPaginada(
+            $this->paginarDisponibles($query, $request, $filtroVariantes)
+        );
     }
 
     public function show($id)
@@ -93,35 +191,45 @@ class ProductoController extends Controller
         if (!$producto) {
             return response()->json([
                 'success' => false,
-                'message' => 'Producto no encontrado'
+                'message' => 'Producto no encontrado',
+            ], 404);
+        }
+
+        $this->adjuntarDisponibilidad(collect([$producto]));
+
+        if ((int) $producto->stock_disponible <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Producto no disponible',
             ], 404);
         }
 
         return response()->json([
             'success' => true,
-            'data' => new ProductoResource($producto)
+            'data' => new ProductoResource($producto),
         ]);
     }
 
     public function variantes($id)
     {
-        $producto = Producto::find($id);
+        $producto = Producto::activos()
+            ->with('variantes.imagenes')
+            ->find($id);
 
         if (!$producto) {
             return response()->json([
                 'success' => false,
-                'message' => 'Producto no encontrado'
+                'message' => 'Producto no encontrado',
             ], 404);
         }
 
-        $variantes = $producto->variantes()
-            ->with('imagenes')
-            ->where('stock', '>', 0)
-            ->get();
+        $this->adjuntarDisponibilidad(collect([$producto]));
+
+        $variantes = $producto->variantes;
 
         return response()->json([
             'success' => true,
-            'data' => VarianteResource::collection($variantes)
+            'data' => VarianteResource::collection($variantes),
         ]);
     }
 
@@ -130,24 +238,19 @@ class ProductoController extends Controller
         try {
             $query = Producto::activos()
                 ->enOferta()
-                ->with(['categoria', 'variantes.imagenes'])
-                ->conStock();
+                ->with(['categoria', 'variantes.imagenes']);
 
-            $productos = $query->paginate($request->get('limit', 10));
+            $query->orderBy('created_at', 'desc');
 
-            return response()->json([
-                'success'      => true,
-                'data'         => ProductoResource::collection($productos),
-                'current_page' => $productos->currentPage(),
-                'last_page'    => $productos->lastPage(),
-                'total'        => $productos->total(),
-            ]);
-        } catch (\Exception $e) {
+            return $this->respuestaPaginada(
+                $this->paginarDisponibles($query, $request)
+            );
+        } catch (\Throwable $e) {
             Log::error('Error en ofertas: ' . $e->getMessage());
 
             return response()->json([
                 'success' => false,
-                'message' => 'Error al cargar productos en oferta'
+                'message' => 'Error al cargar productos en oferta',
             ], 500);
         }
     }
@@ -156,29 +259,23 @@ class ProductoController extends Controller
     {
         try {
             $request->validate([
-                'q' => 'required|string|min:2'
+                'q' => 'required|string|min:2',
             ]);
 
             $query = Producto::activos()
                 ->buscar($request->q)
                 ->with(['categoria', 'variantes.imagenes'])
-                ->conStock();
+                ->orderBy('created_at', 'desc');
 
-            $productos = $query->paginate($request->get('limit', 10));
-
-            return response()->json([
-                'success'      => true,
-                'data'         => ProductoResource::collection($productos),
-                'current_page' => $productos->currentPage(),
-                'last_page'    => $productos->lastPage(),
-                'total'        => $productos->total(),
-            ]);
-        } catch (\Exception $e) {
+            return $this->respuestaPaginada(
+                $this->paginarDisponibles($query, $request)
+            );
+        } catch (\Throwable $e) {
             Log::error('Error en buscar: ' . $e->getMessage());
 
             return response()->json([
                 'success' => false,
-                'message' => 'Error en la búsqueda'
+                'message' => 'Error en la búsqueda',
             ], 500);
         }
     }
@@ -187,27 +284,22 @@ class ProductoController extends Controller
     {
         try {
             $query = Producto::activos()
-                ->whereHas('variantes', function ($q) use ($talla) {
-                    $q->where('talla', $talla)
-                      ->where('stock', '>', 0);
-                })
-                ->with(['categoria', 'variantes.imagenes']);
+                ->with(['categoria', 'variantes.imagenes'])
+                ->orderBy('created_at', 'desc');
 
-            $productos = $query->paginate($request->get('limit', 10));
-
-            return response()->json([
-                'success'      => true,
-                'data'         => ProductoResource::collection($productos),
-                'current_page' => $productos->currentPage(),
-                'last_page'    => $productos->lastPage(),
-                'total'        => $productos->total(),
-            ]);
-        } catch (\Exception $e) {
+            return $this->respuestaPaginada(
+                $this->paginarDisponibles(
+                    $query,
+                    $request,
+                    fn ($variante) => $variante->talla === $talla
+                )
+            );
+        } catch (\Throwable $e) {
             Log::error('Error en porTalla: ' . $e->getMessage());
 
             return response()->json([
                 'success' => false,
-                'message' => 'Error al filtrar por talla'
+                'message' => 'Error al filtrar por talla',
             ], 500);
         }
     }
@@ -216,27 +308,22 @@ class ProductoController extends Controller
     {
         try {
             $query = Producto::activos()
-                ->whereHas('variantes', function ($q) use ($color) {
-                    $q->where('color', $color)
-                      ->where('stock', '>', 0);
-                })
-                ->with(['categoria', 'variantes.imagenes']);
+                ->with(['categoria', 'variantes.imagenes'])
+                ->orderBy('created_at', 'desc');
 
-            $productos = $query->paginate($request->get('limit', 10));
-
-            return response()->json([
-                'success'      => true,
-                'data'         => ProductoResource::collection($productos),
-                'current_page' => $productos->currentPage(),
-                'last_page'    => $productos->lastPage(),
-                'total'        => $productos->total(),
-            ]);
-        } catch (\Exception $e) {
+            return $this->respuestaPaginada(
+                $this->paginarDisponibles(
+                    $query,
+                    $request,
+                    fn ($variante) => $variante->color === $color
+                )
+            );
+        } catch (\Throwable $e) {
             Log::error('Error en porColor: ' . $e->getMessage());
 
             return response()->json([
                 'success' => false,
-                'message' => 'Error al filtrar por color'
+                'message' => 'Error al filtrar por color',
             ], 500);
         }
     }

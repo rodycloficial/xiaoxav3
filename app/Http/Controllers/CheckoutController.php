@@ -12,15 +12,185 @@ use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use MercadoPago\MercadoPagoConfig;
 use MercadoPago\Client\Preference\PreferenceClient;
 
 class CheckoutController extends Controller
 {
-    public function index()
+    private function obtenerDetallesDisponibles(
+        Carrito $carrito,
+        ReservaStockService $reservas
+    ) {
+        $detallesValidos = $carrito->detalles->filter(function ($detalle) {
+            return $detalle->variante
+                && $detalle->variante->producto;
+        })->values();
+
+        if ($detallesValidos->isEmpty()) {
+            return collect();
+        }
+
+        $idsVariantes = $detallesValidos
+            ->pluck('id_variante')
+            ->unique()
+            ->values()
+            ->all();
+
+        $stocksDisponibles = $reservas->obtenerStockDisponibleVariantes(
+            $idsVariantes
+        );
+
+        return $detallesValidos->filter(function ($detalle) use (
+            $stocksDisponibles
+        ) {
+            $producto = $detalle->variante->producto;
+            $idVariante = $detalle->variante->id_variante;
+
+            $stockDisponible = max(
+                0,
+                (int) ($stocksDisponibles[$idVariante] ?? 0)
+            );
+
+            return (int) $producto->estado_producto === 1
+                && $stockDisponible >= (int) $detalle->cantidad;
+        })->values();
+    }
+
+    private function hayVariantesSnapshotNoDisponibles(
+        Carrito $carrito,
+        array $idsSnapshot,
+        ReservaStockService $reservas
+    ): bool {
+        $idsSnapshot = collect($idsSnapshot)
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
+
+        if ($idsSnapshot->isEmpty()) {
+            return false;
+        }
+
+        $detallesSnapshot = $carrito->detalles->filter(
+            fn ($detalle) => $idsSnapshot->contains(
+                (int) $detalle->id_variante
+            )
+        );
+
+        if ($detallesSnapshot->isEmpty()) {
+            return false;
+        }
+
+        $idsVariantes = $detallesSnapshot
+            ->pluck('id_variante')
+            ->unique()
+            ->values()
+            ->all();
+
+        $stocksDisponibles = $reservas->obtenerStockDisponibleVariantes(
+            $idsVariantes
+        );
+
+        foreach ($detallesSnapshot as $detalle) {
+            $variante = $detalle->variante;
+
+            if (!$variante || !$variante->producto) {
+                return true;
+            }
+
+            $producto = $variante->producto;
+
+            $stockDisponible = max(
+                0,
+                (int) ($stocksDisponibles[$variante->id_variante] ?? 0)
+            );
+
+            if (
+                (int) $producto->estado_producto !== 1 ||
+                $stockDisponible < (int) $detalle->cantidad
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function verificarDisponibilidad(
+        Request $request,
+        ReservaStockService $reservas
+    ) {
+        $request->validate([
+            'snapshot' => 'required|string',
+        ]);
+
+        try {
+            $idsSnapshot = json_decode(
+                Crypt::decryptString($request->input('snapshot')),
+                true,
+                512,
+                JSON_THROW_ON_ERROR
+            );
+        } catch (\Throwable $e) {
+            return redirect()->route('carrito.index')
+                ->with(
+                    'error',
+                    'No se pudo comprobar la disponibilidad. Inténtalo nuevamente.'
+                );
+        }
+
+        if (
+            !is_array($idsSnapshot) ||
+            collect($idsSnapshot)->contains(
+                fn ($id) => !is_numeric($id) || (int) $id <= 0
+            )
+        ) {
+            return redirect()->route('carrito.index')
+                ->with(
+                    'error',
+                    'No se pudo comprobar la disponibilidad. Inténtalo nuevamente.'
+                );
+        }
+
+        $carrito = Carrito::with('detalles.variante.producto')
+            ->where('id_usuario', Auth::id())
+            ->first();
+
+        if (!$carrito) {
+            return redirect()->route('carrito.index')
+                ->with(
+                    'error',
+                    'No tienes productos disponibles para realizar la compra.'
+                );
+        }
+
+        if ($this->hayVariantesSnapshotNoDisponibles(
+            $carrito,
+            $idsSnapshot,
+            $reservas
+        )) {
+            return redirect()->route('carrito.index')
+                ->with(
+                    'error',
+                    'Hay un producto que ya no está disponible'
+                );
+        }
+
+        session()->put(
+            'checkout_snapshot_disponibles',
+            array_map('intval', $idsSnapshot)
+        );
+
+        return redirect()->route('checkout.index');
+    }
+
+    public function index(ReservaStockService $reservas)
     {
         if (session()->has('carrito')) {
-            $carrito = Carrito::firstOrCreate(['id_usuario' => Auth::id()]);
+            $carrito = Carrito::firstOrCreate([
+                'id_usuario' => Auth::id(),
+            ]);
 
             foreach (session('carrito') as $idVariante => $item) {
                 \App\Models\DetalleCarrito::updateOrCreate(
@@ -40,18 +210,39 @@ class CheckoutController extends Controller
             ->first();
 
         if ($carrito) {
-            $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
-                return $detalle->variante
-                    && $detalle->variante->producto
-                    && (int) $detalle->variante->stock > 0;
-            })->values();
+            $snapshot = session()->pull(
+                'checkout_snapshot_disponibles'
+            );
+
+            if (
+                is_array($snapshot) &&
+                $this->hayVariantesSnapshotNoDisponibles(
+                    $carrito,
+                    $snapshot,
+                    $reservas
+                )
+            ) {
+                return redirect()->route('carrito.index')
+                    ->with(
+                        'error',
+                        'Hay un producto que ya no está disponible'
+                    );
+            }
+
+            $detallesDisponibles = $this->obtenerDetallesDisponibles(
+                $carrito,
+                $reservas
+            );
 
             $carrito->setRelation('detalles', $detallesDisponibles);
         }
 
         if (!$carrito || $carrito->detalles->isEmpty()) {
             return redirect()->route('carrito.index')
-                ->with('error', 'No tienes productos disponibles para realizar la compra.');
+                ->with(
+                    'error',
+                    'No tienes productos disponibles para realizar la compra.'
+                );
         }
 
         $tiposEntrega = TipoEntrega::all();
@@ -80,8 +271,10 @@ class CheckoutController extends Controller
             ->get();
     }
 
-    public function confirmar(Request $request, ReservaStockService $reservas)
-    {
+    public function confirmar(
+        Request $request,
+        ReservaStockService $reservas
+    ) {
         $request->validate([
             'id_tipo_entrega' => 'required|integer|in:1,2',
             'id_tipo_documento' => 'required|integer|exists:tipo_documento,id_tipo_documento',
@@ -89,10 +282,15 @@ class CheckoutController extends Controller
                 'required',
                 'numeric',
                 function ($attribute, $value, $fail) use ($request) {
-                    $tipo = TipoDocumento::find($request->id_tipo_documento);
+                    $tipo = TipoDocumento::find(
+                        $request->id_tipo_documento
+                    );
 
                     if ($tipo) {
-                        $nombre = strtolower($tipo->nombre_tipo_documento);
+                        $nombre = strtolower(
+                            $tipo->nombre_tipo_documento
+                        );
+
                         $longitud = strlen($value);
 
                         if (str_contains($nombre, 'dni')) {
@@ -119,7 +317,11 @@ class CheckoutController extends Controller
                     }
                 },
             ],
-            'telefono' => ['required', 'numeric', 'regex:/^9\d{8}$/'],
+            'telefono' => [
+                'required',
+                'numeric',
+                'regex:/^9\d{8}$/',
+            ],
             'id_departamento' => 'nullable|integer|exists:departamento,id_departamento',
             'id_provincia' => 'nullable|integer|exists:provincia,id_provincia',
             'id_distrito' => 'nullable|integer|exists:distrito,id_distrito',
@@ -140,25 +342,17 @@ class CheckoutController extends Controller
                 ->with('error', 'Tu carrito está vacío.');
         }
 
-        $detallesDisponibles = $carrito->detalles->filter(function ($detalle) {
-            return $detalle->variante
-                && $detalle->variante->producto
-                && (int) $detalle->variante->stock > 0;
-        })->values();
+        $detallesDisponibles = $this->obtenerDetallesDisponibles(
+            $carrito,
+            $reservas
+        );
 
         if ($detallesDisponibles->isEmpty()) {
             return redirect()->route('carrito.index')
-                ->with('error', 'No tienes productos disponibles para realizar la compra.');
-        }
-
-        foreach ($detallesDisponibles as $detalle) {
-            if ($detalle->variante->stock < $detalle->cantidad) {
-                return redirect()->route('carrito.index')
-                    ->with(
-                        'error',
-                        'Stock insuficiente para: ' . $detalle->variante->producto->nombre_producto
-                    );
-            }
+                ->with(
+                    'error',
+                    'No tienes productos disponibles para realizar la compra.'
+                );
         }
 
         $user = Auth::user();
@@ -206,7 +400,11 @@ class CheckoutController extends Controller
         $total = $subtotal;
         $referencia = 'CHK-' . Auth::id() . '-' . uniqid();
 
-        if (!$reservas->reservarVariantes($itemsReserva, $referencia, 30)) {
+        if (!$reservas->reservarVariantes(
+            $itemsReserva,
+            $referencia,
+            300
+        )) {
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
@@ -225,10 +423,15 @@ class CheckoutController extends Controller
             'items' => $itemsCheckout,
         ];
 
-        Cache::put("checkout:{$referencia}", $checkoutData, now()->addDays(4));
+        Cache::put(
+            "checkout:{$referencia}",
+            $checkoutData,
+            now()->addDays(4)
+        );
 
         try {
             MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+
             $client = new PreferenceClient();
 
             $fechaInicio = now();
@@ -268,12 +471,19 @@ class CheckoutController extends Controller
             $preference = $client->create($preferenceData);
         } catch (\Throwable $e) {
             Cache::forget("checkout:{$referencia}");
-            $reservas->liberarVariantes($itemsReserva, $referencia);
+
+            $reservas->liberarVariantes(
+                $itemsReserva,
+                $referencia
+            );
 
             report($e);
 
             return redirect()->route('carrito.index')
-                ->with('error', 'No se pudo iniciar el pago. Inténtalo nuevamente.');
+                ->with(
+                    'error',
+                    'No se pudo iniciar el pago. Inténtalo nuevamente.'
+                );
         }
 
         $url = app()->environment('production')

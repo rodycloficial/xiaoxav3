@@ -35,7 +35,7 @@ class CarritoVarianteResource extends JsonResource
         ) {
             foreach ($this->producto->variantes as $otraVariante) {
                 if (
-                    $otraVariante->id_variante !== $this->id_variante &&
+                    $otraVariante->id_variante != $this->id_variante &&
                     $this->color !== null &&
                     strcasecmp(
                         trim((string) $otraVariante->color),
@@ -47,13 +47,23 @@ class CarritoVarianteResource extends JsonResource
             }
         }
 
+        $stockReal = max(0, (int) $this->stock);
+
+        $stockDisponible = max(
+            0,
+            (int) ($this->stock_disponible ?? $stockReal)
+        );
+
         return [
             'id_variante' => $this->id_variante,
             'talla' => $this->talla,
             'color' => $this->color,
             'color_hex' => $this->color_hex,
             'sku' => $this->sku,
-            'stock' => $this->stock,
+            'stock' => $stockDisponible,
+            'stock_real' => $stockReal,
+            'stock_disponible' => $stockDisponible,
+            'disponible' => $stockDisponible > 0,
             'imagenes' => $imagenes,
             'imagen_principal' => $imagenes[0] ?? null,
             'producto' => new CarritoProductoResource(

@@ -51,8 +51,14 @@ Route::get('/logout-redirect', function () {
 
 Route::middleware(['auth', 'verified'])->group(function () {
 
-    Route::get('/finalizar-compra', [CheckoutController::class, 'index'])->name('checkout.index');
-    Route::post('/finalizar-compra/confirmar', [CheckoutController::class, 'confirmar'])->name('checkout.confirmar');
+    Route::post('/finalizar-compra/verificar', [CheckoutController::class, 'verificarDisponibilidad'])
+        ->name('checkout.verificar');
+
+    Route::get('/finalizar-compra', [CheckoutController::class, 'index'])
+        ->name('checkout.index');
+
+    Route::post('/finalizar-compra/confirmar', [CheckoutController::class, 'confirmar'])
+        ->name('checkout.confirmar');
 
     Route::put('/usuario/actualizar', [UsuarioController::class, 'actualizar'])->name('usuario.actualizar');
 

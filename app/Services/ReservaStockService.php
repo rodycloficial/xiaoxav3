@@ -56,7 +56,7 @@ class ReservaStockService
 
         return $resultado;
     }
-    
+
     public function estadoPagoReferencia(string $referencia): string
     {
         $token = config('services.mercadopago.access_token')
@@ -138,6 +138,124 @@ class ReservaStockService
         }
     }
 
+    /**
+     * Devuelve [id_variante => stock_disponible].
+     * Las reservas vencidas se verifican con Mercado Pago antes de liberarse.
+     */
+    public function obtenerStockDisponibleVariantes(array $idsVariantes): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map('intval', $idsVariantes),
+            fn ($id) => $id > 0
+        )));
+
+        if (empty($ids)) {
+            return [];
+        }
+
+        $stocksReales = ProductoVariante::query()
+            ->whereIn('id_variante', $ids)
+            ->pluck('stock', 'id_variante');
+
+        $resultado = [];
+
+        foreach ($ids as $idVariante) {
+            $stockReal = max(0, (int) ($stocksReales[$idVariante] ?? 0));
+
+            try {
+                $stockDisponible = $this->mutex($idVariante)->block(
+                    15,
+                    function () use ($idVariante, $stockReal) {
+                        $clave = $this->clave($idVariante);
+                        $datos = Cache::get($clave, []);
+                        $reservas = $datos['reservas'] ?? [];
+
+                        if (!is_array($reservas)) {
+                            $reservas = [];
+                        }
+
+                        $ahora = now()->timestamp;
+                        $cambio = false;
+
+                        foreach ($reservas as $referencia => $reserva) {
+                            $vence = (int) ($reserva['reservada_hasta'] ?? 0);
+
+                            if ($vence > $ahora) {
+                                continue;
+                            }
+
+                            $estado = $this->estadoPagoReferencia((string) $referencia);
+
+                            if (in_array($estado, ['active', 'approved'], true)) {
+                                $reservas[$referencia]['reservada_hasta'] = now()
+                                    ->addSeconds(self::DURACION_PAGO)
+                                    ->timestamp;
+
+                                $reservas[$referencia]['estado'] = $estado;
+                                $cambio = true;
+                                continue;
+                            }
+
+                            if (in_array($estado, ['final', 'no_payment'], true)) {
+                                unset($reservas[$referencia]);
+                                $cambio = true;
+                            }
+
+                            // unknown: conservar la reserva por seguridad.
+                        }
+
+                        if ($cambio) {
+                            if (empty($reservas)) {
+                                Cache::forget($clave);
+                            } else {
+                                Cache::put($clave, [
+                                    'reservas' => $reservas,
+                                ], now()->addSeconds(self::DURACION_DATOS));
+                            }
+                        }
+
+                        $cantidadReservada = 0;
+
+                        foreach ($reservas as $reserva) {
+                            $cantidadReservada += max(
+                                0,
+                                (int) ($reserva['cantidad'] ?? 0)
+                            );
+                        }
+
+                        return max(0, $stockReal - $cantidadReservada);
+                    }
+                );
+
+                $resultado[$idVariante] = $stockDisponible;
+            } catch (Throwable $e) {
+                report($e);
+
+                // Si no se obtiene el bloqueo, no se liberan reservas:
+                // se calcula conservadoramente con lo que haya en caché.
+                $datos = Cache::get($this->clave($idVariante), []);
+                $reservas = $datos['reservas'] ?? [];
+                $cantidadReservada = 0;
+
+                if (is_array($reservas)) {
+                    foreach ($reservas as $reserva) {
+                        $cantidadReservada += max(
+                            0,
+                            (int) ($reserva['cantidad'] ?? 0)
+                        );
+                    }
+                }
+
+                $resultado[$idVariante] = max(
+                    0,
+                    $stockReal - $cantidadReservada
+                );
+            }
+        }
+
+        return $resultado;
+    }
+
     public function reservarVariantes(
         array $items,
         string $referencia,
@@ -189,7 +307,6 @@ class ReservaStockService
                                 ->timestamp;
 
                             $reservas[$ref]['estado'] = $estado;
-
                             continue;
                         }
 
@@ -215,10 +332,9 @@ class ReservaStockService
                     }
 
                     $stock = max(0, (int) $variante->stock);
-
                     $cantidadReservada = 0;
 
-                    foreach ($reservas as $ref => $reserva) {
+                    foreach ($reservas as $reserva) {
                         $cantidadReservada += max(
                             0,
                             (int) ($reserva['cantidad'] ?? 0)

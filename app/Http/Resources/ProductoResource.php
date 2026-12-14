@@ -13,8 +13,10 @@ class ProductoResource extends JsonResource
         }, collect());
 
         $imagenPrincipal = null;
+
         foreach ($variantes as $variante) {
             $primera = $variante->imagenes->first() ?? null;
+
             if ($primera) {
                 $imagenPrincipal = url('/api/imagen/' . $primera->imagen);
                 break;
@@ -22,23 +24,56 @@ class ProductoResource extends JsonResource
         }
 
         $galeria = [];
+
         foreach ($variantes as $variante) {
             foreach ($variante->imagenes as $img) {
                 $galeria[] = url('/api/imagen/' . $img->imagen);
             }
         }
 
-        $stockTotal = $variantes->sum('stock');
-        $tallas = $variantes->pluck('talla')->unique()->filter()->values()->toArray();
-        $colores = $variantes->pluck('color')->unique()->filter()->values()->toArray();
-        $skuPrincipal = $variantes->isNotEmpty() ? $variantes->first()->sku : null;
+        $stockReal = $variantes->sum(
+            fn ($variante) => max(0, (int) $variante->stock)
+        );
+
+        $stockDisponible = $variantes->sum(
+            fn ($variante) => max(
+                0,
+                (int) ($variante->stock_disponible ?? $variante->stock)
+            )
+        );
+
+        $variantesDisponibles = $variantes->filter(
+            fn ($variante) => (int) (
+                $variante->stock_disponible ?? $variante->stock
+            ) > 0
+        );
+
+        $tallas = $variantesDisponibles
+            ->pluck('talla')
+            ->unique()
+            ->filter()
+            ->values()
+            ->toArray();
+
+        $colores = $variantesDisponibles
+            ->pluck('color')
+            ->unique()
+            ->filter()
+            ->values()
+            ->toArray();
+
+        $skuPrincipal = $variantes->isNotEmpty()
+            ? $variantes->first()->sku
+            : null;
 
         return [
             'id' => $this->id_producto,
             'titulo' => $this->nombre_producto,
             'detalles' => $this->detalles ?? [],
             'precio' => (float) $this->precio,
-            'precio_oferta' => $this->precio_oferta ? (float) $this->precio_oferta : null,
+            'precio_oferta' => $this->precio_oferta
+                ? (float) $this->precio_oferta
+                : null,
             'descuento' => $this->descuento,
             'imagenes' => $galeria,
             'imagen_principal' => $imagenPrincipal,
@@ -47,9 +82,12 @@ class ProductoResource extends JsonResource
             'tallas' => $tallas,
             'colores' => $colores,
             'marca' => $this->marca,
-            'stock' => $stockTotal,
+            'stock' => $stockDisponible,
+            'stock_real' => $stockReal,
+            'stock_disponible' => $stockDisponible,
             'sku' => $skuPrincipal,
-            'disponible' => $stockTotal > 0 && $this->estado_producto == 1,
+            'disponible' => $stockDisponible > 0
+                && (int) $this->estado_producto === 1,
             'en_oferta' => $this->precio_oferta !== null,
             'variantes' => VarianteResource::collection($variantes),
             'fecha_creacion' => $this->created_at?->format('Y-m-d H:i:s'),

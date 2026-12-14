@@ -140,7 +140,7 @@
 
             <div class="mt-6">
                 <div x-show="tipoEntrega == 2" class="space-y-4">
-                    <p class="text-sm text-gray-800">Tu pedido llegará en un plazo de 3 a 5 días hábiles.</p>
+                    <p class="text-sm text-gray-800">Tu pedido llegará en un plazo de 3 a 6 días hábiles.</p>
                     <div class="relative bg-gray-900 rounded-2xl p-4 overflow-hidden">
                         <div class="flex items-start gap-3">
                             <div class="w-9 h-9 bg-white/10 rounded-xl flex items-center justify-center shrink-0"><x-heroicon-o-exclamation-circle class="w-5 h-5 text-white" /></div>
@@ -177,8 +177,14 @@
                 <span class="font-semibold text-gray-800 text-sm">Total</span>
                 <span class="font-semibold text-gray-800 text-sm">S/ {{ number_format($total, 2) }}</span>
             </div>
-            <button @click="intentarPagar" class="flex mt-7 items-center justify-center w-full bg-gray-900 text-white rounded-full py-4 text-[14px] font-semibold transition-all uppercase">
-                <span>Ir a pagar</span>
+            <button
+                type="button"
+                @click="intentarPagar"
+                :disabled="enviando"
+                :aria-busy="enviando"
+                :class="enviando ? 'opacity-70 cursor-not-allowed' : ''"
+                class="flex mt-7 items-center justify-center w-full bg-gray-900 text-white rounded-full py-4 text-[14px] font-semibold transition-all uppercase">
+                <span x-text="enviando ? 'Procesando...' : 'Ir a pagar'"></span>
             </button>
         </div>
 
@@ -217,6 +223,7 @@
             distritos:           [],
             totalProductos:      totalProductos,
             errores: {},
+            enviando:             false,
             idTipoDocumento:      '{{ auth()->user()->id_tipo_documento ?? '' }}',
             idTipoDocumentoTexto: '{{ addslashes($tipoDocumentoTextoInicial) }}',
             numeroDocumento:      '{{ auth()->user()->numero_documento ?? '' }}',
@@ -244,6 +251,8 @@
                 this.distritos = await res.json();
             },
             intentarPagar() {
+                if (this.enviando) return;
+
                 this.errores = {};
                 if (!this.idTipoDocumento) { this.errores.idTipoDocumento = 'Selecciona un tipo de documento.'; }
                 const doc = this.numeroDocumento.trim();
@@ -261,6 +270,8 @@
                     if (!this.idDistrito) { this.errores.distrito = 'El distrito es obligatorio.'; }
                 }
                 if (Object.keys(this.errores).length > 0) { return; }
+
+                this.enviando = true;
                 document.getElementById('form-pedido').submit();
             },
         }

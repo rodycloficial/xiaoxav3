@@ -8,6 +8,7 @@ use App\Models\Cupon;
 use App\Models\Carrito;
 use App\Models\DetalleCarrito;
 use App\Models\ProductoVariante;
+use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -23,11 +24,127 @@ class CarritoController extends Controller
         ];
     }
 
+    private function obtenerDisponibilidad(array $idsVariantes): array
+    {
+        if (empty($idsVariantes)) {
+            return [];
+        }
+
+        return app(ReservaStockService::class)
+            ->obtenerStockDisponibleVariantes($idsVariantes);
+    }
+
+    private function aplicarDisponibilidad(?Carrito $carrito): ?Carrito
+    {
+        if (!$carrito) {
+            return null;
+        }
+
+        $ids = [];
+
+        foreach ($carrito->detalles as $detalle) {
+            if ($detalle->variante) {
+                $ids[] = $detalle->variante->id_variante;
+
+                foreach ($detalle->variante->producto?->variantes ?? [] as $variante) {
+                    $ids[] = $variante->id_variante;
+                }
+            }
+        }
+
+        $disponibilidad = $this->obtenerDisponibilidad(
+            array_values(array_unique($ids))
+        );
+
+        foreach ($carrito->detalles as $detalle) {
+            $variante = $detalle->variante;
+
+            if (!$variante) {
+                continue;
+            }
+
+            $stockDisponible = (int) (
+                $disponibilidad[$variante->id_variante] ?? 0
+            );
+
+            $variante->setAttribute('stock_real', (int) $variante->stock);
+            $variante->setAttribute('stock_disponible', $stockDisponible);
+
+            $producto = $variante->producto;
+
+            if ($producto) {
+                $stockProducto = 0;
+
+                foreach ($producto->variantes as $varianteProducto) {
+                    $stock = (int) (
+                        $disponibilidad[$varianteProducto->id_variante] ?? 0
+                    );
+
+                    $varianteProducto->setAttribute(
+                        'stock_real',
+                        (int) $varianteProducto->stock
+                    );
+
+                    $varianteProducto->setAttribute(
+                        'stock_disponible',
+                        $stock
+                    );
+
+                    $stockProducto += $stock;
+                }
+
+                $producto->setAttribute(
+                    'stock_disponible',
+                    $stockProducto
+                );
+            }
+
+            $detalle->setAttribute(
+                'disponible',
+                $producto
+                    && $producto->estado_producto
+                    && $stockDisponible >= (int) $detalle->cantidad
+            );
+        }
+
+        return $carrito;
+    }
+
+    private function cargarCarrito(?Carrito $carrito): ?Carrito
+    {
+        if (!$carrito) {
+            return null;
+        }
+
+        $carrito->load($this->relations());
+
+        return $this->aplicarDisponibilidad($carrito);
+    }
+
+    private function detalleDisponible(DetalleCarrito $detalle): bool
+    {
+        $variante = $detalle->variante;
+        $producto = $variante?->producto;
+
+        if (!$variante || !$producto || !$producto->estado_producto) {
+            return false;
+        }
+
+        $disponibilidad = $this->obtenerDisponibilidad([
+            $variante->id_variante,
+        ]);
+
+        return (int) ($disponibilidad[$variante->id_variante] ?? 0)
+            >= (int) $detalle->cantidad;
+    }
+
     public function obtener(Request $request)
     {
         $carrito = Carrito::where('id_usuario', $request->id_usuario)
             ->with($this->relations())
             ->first();
+
+        $this->aplicarDisponibilidad($carrito);
 
         return response()->json([
             'success' => true,
@@ -37,11 +154,11 @@ class CarritoController extends Controller
 
     public function crear(Request $request)
     {
-        $carrito = Carrito::create([
+        $carrito = Carrito::firstOrCreate([
             'id_usuario' => $request->id_usuario,
         ]);
 
-        $carrito->load($this->relations());
+        $this->cargarCarrito($carrito);
 
         return response()->json([
             'success' => true,
@@ -58,7 +175,42 @@ class CarritoController extends Controller
         ]);
 
         try {
-            $resultado = DB::transaction(function () use ($request) {
+            $varianteInicial = ProductoVariante::with('producto')
+                ->find($request->id_variante);
+
+            if (!$varianteInicial || !$varianteInicial->producto) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'La variante seleccionada ya no está disponible.',
+                ], 404);
+            }
+
+            if (!$varianteInicial->producto->estado_producto) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Este producto ya no está disponible.',
+                ], 409);
+            }
+
+            $disponibilidad = $this->obtenerDisponibilidad([
+                $varianteInicial->id_variante,
+            ]);
+
+            $stockDisponible = (int) (
+                $disponibilidad[$varianteInicial->id_variante] ?? 0
+            );
+
+            if ($stockDisponible <= 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Esta variante ya no tiene unidades disponibles.',
+                ], 409);
+            }
+
+            $resultado = DB::transaction(function () use (
+                $request,
+                $stockDisponible
+            ) {
                 $variante = ProductoVariante::with('producto')
                     ->lockForUpdate()
                     ->find($request->id_variante);
@@ -81,31 +233,30 @@ class CarritoController extends Controller
                     ];
                 }
 
-                if ($variante->stock <= 0) {
-                    return [
-                        'success' => false,
-                        'message' => 'Esta variante ya no tiene stock disponible.',
-                        'status' => 409,
-                    ];
-                }
-
                 $carrito = Carrito::firstOrCreate([
                     'id_usuario' => $request->id_usuario,
                 ]);
 
-                $detalle = DetalleCarrito::where('id_carrito', $carrito->id_carrito)
+                $detalle = DetalleCarrito::where(
+                    'id_carrito',
+                    $carrito->id_carrito
+                )
                     ->where('id_variante', $variante->id_variante)
                     ->lockForUpdate()
                     ->first();
 
-                $cantidadActual = $detalle ? $detalle->cantidad : 0;
+                $cantidadActual = $detalle
+                    ? (int) $detalle->cantidad
+                    : 0;
+
                 $cantidadSolicitada = (int) $request->cantidad;
                 $cantidadTotal = $cantidadActual + $cantidadSolicitada;
 
-                if ($cantidadTotal > $variante->stock) {
+                if ($cantidadTotal > $stockDisponible) {
                     return [
                         'success' => false,
-                        'message' => 'No hay suficiente stock disponible. Stock actual: ' . $variante->stock . '.',
+                        'message' => 'No hay suficientes unidades disponibles. Disponibilidad actual: '
+                            . $stockDisponible . '.',
                         'status' => 409,
                     ];
                 }
@@ -123,6 +274,7 @@ class CarritoController extends Controller
                 }
 
                 $carrito->load($this->relations());
+                $this->aplicarDisponibilidad($carrito);
 
                 return [
                     'success' => true,
@@ -142,6 +294,8 @@ class CarritoController extends Controller
                 'data' => $resultado['data'],
             ]);
         } catch (\Throwable $e) {
+            report($e);
+
             return response()->json([
                 'success' => false,
                 'message' => 'No se pudo agregar el producto al carrito.',
@@ -151,25 +305,62 @@ class CarritoController extends Controller
 
     public function actualizar(Request $request)
     {
-        $detalle = DetalleCarrito::find($request->id_detalle_carrito);
+        $request->validate([
+            'id_detalle_carrito' => 'required|integer',
+            'cantidad' => 'required|integer|min:1',
+        ]);
+
+        $detalle = DetalleCarrito::with('variante.producto')
+            ->find($request->id_detalle_carrito);
 
         if (!$detalle) {
             return response()->json([
                 'success' => false,
-                'message' => 'Detalle no encontrado',
+                'message' => 'Detalle no encontrado.',
             ], 404);
         }
 
+        $nuevaCantidad = (int) $request->cantidad;
+        $cantidadActual = (int) $detalle->cantidad;
+
+        if ($nuevaCantidad > $cantidadActual) {
+            $variante = $detalle->variante;
+            $producto = $variante?->producto;
+
+            if (!$variante || !$producto || !$producto->estado_producto) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Este producto ya no está disponible.',
+                ], 409);
+            }
+
+            $disponibilidad = $this->obtenerDisponibilidad([
+                $variante->id_variante,
+            ]);
+
+            $stockDisponible = (int) (
+                $disponibilidad[$variante->id_variante] ?? 0
+            );
+
+            if ($nuevaCantidad > $stockDisponible) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No hay suficientes unidades disponibles. Disponibilidad actual: '
+                        . $stockDisponible . '.',
+                ], 409);
+            }
+        }
+
         $detalle->update([
-            'cantidad' => $request->cantidad,
+            'cantidad' => $nuevaCantidad,
         ]);
 
-        $carrito = Carrito::with($this->relations())
-            ->find($detalle->id_carrito);
+        $carrito = Carrito::find($detalle->id_carrito);
+        $this->cargarCarrito($carrito);
 
         return response()->json([
             'success' => true,
-            'data' => new CarritoResource($carrito),
+            'data' => $carrito ? new CarritoResource($carrito) : null,
         ]);
     }
 
@@ -187,8 +378,8 @@ class CarritoController extends Controller
         $idCarrito = $detalle->id_carrito;
         $detalle->delete();
 
-        $carrito = Carrito::with($this->relations())
-            ->find($idCarrito);
+        $carrito = Carrito::find($idCarrito);
+        $this->cargarCarrito($carrito);
 
         return response()->json([
             'success' => true,
@@ -198,13 +389,12 @@ class CarritoController extends Controller
 
     public function limpiar(Request $request)
     {
-        $carrito = Carrito::where('id_usuario', $request->id_usuario)->first();
+        $carrito = Carrito::where('id_usuario', $request->id_usuario)
+            ->first();
 
         if ($carrito) {
             $carrito->detalles()->delete();
-
-            $carrito = Carrito::with($this->relations())
-                ->find($carrito->id_carrito);
+            $this->cargarCarrito($carrito);
         }
 
         return response()->json([
@@ -225,9 +415,15 @@ class CarritoController extends Controller
             ], 404);
         }
 
+        $this->aplicarDisponibilidad($carrito);
+
         $total = 0;
 
         foreach ($carrito->detalles as $detalle) {
+            if (!$detalle->disponible) {
+                continue;
+            }
+
             $producto = $detalle->variante?->producto;
 
             if (!$producto) {
@@ -254,17 +450,26 @@ class CarritoController extends Controller
             return response()->json([
                 'success' => true,
                 'disponible' => false,
+                'stock' => 0,
                 'message' => 'El producto ya no está disponible.',
             ]);
         }
 
+        $disponibilidad = $this->obtenerDisponibilidad([
+            $variante->id_variante,
+        ]);
+
+        $stockDisponible = (int) (
+            $disponibilidad[$variante->id_variante] ?? 0
+        );
+
         $disponible = (bool) $variante->producto->estado_producto
-            && $variante->stock >= $cantidad;
+            && $stockDisponible >= $cantidad;
 
         return response()->json([
             'success' => true,
             'disponible' => $disponible,
-            'stock' => $variante->stock,
+            'stock' => $stockDisponible,
             'message' => $disponible
                 ? null
                 : 'El producto ya no está disponible.',
@@ -340,9 +545,15 @@ class CarritoController extends Controller
             ], 400);
         }
 
+        $this->aplicarDisponibilidad($carrito);
+
         $subtotal = 0;
 
         foreach ($carrito->detalles as $detalle) {
+            if (!$detalle->disponible) {
+                continue;
+            }
+
             $producto = $detalle->variante?->producto;
 
             if (!$producto) {
@@ -351,6 +562,13 @@ class CarritoController extends Controller
 
             $precio = $producto->precio_oferta ?? $producto->precio;
             $subtotal += $precio * $detalle->cantidad;
+        }
+
+        if ($subtotal <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No tienes productos disponibles para aplicar el cupón.',
+            ], 400);
         }
 
         if (!$cupon->esValidoPara($idUsuario, $subtotal)) {

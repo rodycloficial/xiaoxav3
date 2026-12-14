@@ -1,4 +1,3 @@
-
 @extends('layouts.app')
 
 @section('title', $producto->nombre_producto . ' - Xiaoxa')
@@ -41,6 +40,21 @@
 
         return $luminancia > 230;
     };
+
+    $productoDisponible = (bool) $producto->estado_producto
+        && (int) ($producto->stock_disponible ?? 0) > 0;
+
+    $variantesConImagenes = $producto->variantes->map(function ($v) {
+        return [
+            'id_variante' => $v->id_variante,
+            'color' => $v->color,
+            'talla' => $v->talla,
+            'stock_disponible' => (int) ($v->stock_disponible ?? $v->stock),
+            'imagenes' => $v->imagenes
+                ->map(fn($i) => url('/api/imagen/' . $i->imagen))
+                ->toArray(),
+        ];
+    });
 @endphp
 
 <div class="max-w-7xl mx-auto px-4 sm:px-8 pt-6 pb-2">
@@ -74,7 +88,7 @@
                 <div class="hidden sm:flex flex-col gap-3 w-[84px] shrink-0 max-h-[800px] overflow-y-auto overflow-x-hidden scroll-gallery px-[6px] py-[6px]">
                     @foreach($todasLasImagenes as $index => $img)
                         <button type="button"
-                                onclick="cambiarImagen(this, '{{ $img['ruta'] }}')"
+                                onclick="cambiarImagen(this, {{ Illuminate\Support\Js::from($img['ruta']) }})"
                                 class="thumbnail-btn {{ $index === 0 ? 'thumbnail-active' : '' }} w-[66px] h-[100px] flex-shrink-0 bg-transparent p-0">
                             <img src="{{ $img['ruta'] }}" class="block w-full h-full object-cover">
                         </button>
@@ -146,77 +160,87 @@
                 </div>
             @endif
 
-            @if(count($coloresUnicos) > 0)
-                <div class="py-4">
-                    <div class="flex items-baseline gap-2 mb-3">
-                        <p class="text-sm font-bold text-gray-900">Color:</p>
-                        <span id="color-seleccionado" class="text-sm text-gray-700"></span>
-                    </div>
+            @if(!$productoDisponible)
+                <div class="py-5">
+                    <p class="text-sm font-semibold text-red-600">
+                        Producto agotado temporalmente.
+                    </p>
+                </div>
+            @else
 
-                    <div class="flex flex-wrap gap-3">
-                        @foreach($coloresUnicos as $c)
+                @if(count($coloresUnicos) > 0)
+                    <div class="py-4">
+                        <div class="flex items-baseline gap-2 mb-3">
+                            <p class="text-sm font-bold text-gray-900">Color:</p>
+                            <span id="color-seleccionado" class="text-sm text-gray-700"></span>
+                        </div>
+
+                        <div class="flex flex-wrap gap-3">
+                            @foreach($coloresUnicos as $c)
+                                <button type="button"
+                                        onclick="seleccionarColor(this, {{ Illuminate\Support\Js::from($c['nombre']) }})"
+                                        class="color-btn w-10 h-10 rounded-full transition-all box-border {{ $esColorClaro($c['hex']) ? 'color-claro' : '' }}"
+                                        style="--color: {{ $c['hex'] }}; background-color: var(--color);"
+                                        data-color="{{ $c['nombre'] }}"
+                                        data-color-hex="{{ $c['hex'] }}"
+                                        data-claro="{{ $esColorClaro($c['hex']) ? '1' : '0' }}"
+                                        title="{{ $c['nombre'] }}">
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
+
+                <div class="py-4">
+                    <p class="text-sm font-bold mb-3">Talla:</p>
+
+                    <div class="flex flex-wrap gap-2">
+                        @foreach($tallas as $talla)
                             <button type="button"
-                                    onclick="seleccionarColor(this, '{{ $c['nombre'] }}', '{{ $c['hex'] }}')"
-                                    class="color-btn w-10 h-10 rounded-full transition-all box-border {{ $esColorClaro($c['hex']) ? 'color-claro' : '' }}"
-                                    style="--color: {{ $c['hex'] }}; background-color: var(--color);"
-                                    data-color="{{ $c['nombre'] }}"
-                                    data-color-hex="{{ $c['hex'] }}"
-                                    data-claro="{{ $esColorClaro($c['hex']) ? '1' : '0' }}"
-                                    title="{{ $c['nombre'] }}">
+                                    onclick="selectTalla(this)"
+                                    class="talla-btn w-12 h-9 border-2 border-gray-400 rounded-lg text-sm font-semibold text-gray-900 bg-white"
+                                    data-talla="{{ $talla }}">
+                                {{ $talla }}
                             </button>
                         @endforeach
                     </div>
-                </div>
-            @endif
 
-            <div class="py-4">
-                <p class="text-sm font-bold mb-3">Talla:</p>
-
-                <div class="flex flex-wrap gap-2">
-                    @foreach($tallas as $talla)
-                        <button type="button"
-                                onclick="selectTalla(this)"
-                                class="talla-btn w-12 h-9 border-2 border-gray-400 rounded-lg text-sm font-semibold text-gray-900 bg-white"
-                                data-talla="{{ $talla }}">
-                            {{ $talla }}
-                        </button>
-                    @endforeach
+                    <p id="toast-error" class="text-xs text-red-600 mt-1.5 font-medium opacity-0 transition-opacity duration-300 pointer-events-none"></p>
                 </div>
 
-                <p id="toast-error" class="text-xs text-red-600 mt-1.5 font-medium opacity-0 transition-opacity duration-300 pointer-events-none"></p>
-            </div>
+                <div class="pt-2 pb-6">
+                    <form id="form-carrito" action="{{ route('carrito.add', $producto->id_producto) }}" method="POST">
+                        @csrf
 
-            <div class="pt-2 pb-6">
-                <form id="form-carrito" action="{{ route('carrito.add', $producto->id_producto) }}" method="POST">
-                    @csrf
+                        <input type="hidden" name="color" id="input-color">
+                        <input type="hidden" name="talla" id="input-talla">
+                        <input type="hidden" name="id_variante" id="input-variante">
+                        <input type="hidden" name="cantidad" id="input-cantidad" value="1">
 
-                    <input type="hidden" name="color" id="input-color">
-                    <input type="hidden" name="talla" id="input-talla">
-                    <input type="hidden" name="id_variante" id="input-variante">
-                    <input type="hidden" name="cantidad" id="input-cantidad" value="1">
+                        <div class="flex items-center gap-3">
+                            <div id="quantity-controls" class="flex items-center border-2 border-gray-400 rounded-lg overflow-hidden transition-all">
+                                <button type="button" id="btn-minus" onclick="disminuirCantidad()" disabled
+                                        class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
+                                    <x-heroicon-o-minus class="w-4 h-4" />
+                                </button>
 
-                    <div class="flex items-center gap-3">
-                        <div id="quantity-controls" class="flex items-center border-2 border-gray-400 rounded-lg overflow-hidden transition-all">
-                            <button type="button" id="btn-minus" onclick="disminuirCantidad()" disabled
-                                    class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
-                                <x-heroicon-o-minus class="w-4 h-4" />
-                            </button>
+                                <span id="cantidad-display" class="w-8 text-center text-sm font-semibold">1</span>
 
-                            <span id="cantidad-display" class="w-8 text-center text-sm font-semibold">1</span>
+                                <button type="button" id="btn-plus" onclick="aumentarCantidad()" disabled
+                                        class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
+                                    <x-heroicon-o-plus class="w-4 h-4" />
+                                </button>
+                            </div>
 
-                            <button type="button" id="btn-plus" onclick="aumentarCantidad()" disabled
-                                    class="w-9 h-11 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition disabled:cursor-not-allowed disabled:hover:bg-transparent">
-                                <x-heroicon-o-plus class="w-4 h-4" />
+                            <button type="submit"
+                                    id="btn-agregar-carrito"
+                                    class="flex-1 bg-gray-900 text-white rounded-lg h-11 text-xs font-bold uppercase tracking-wider hover:bg-gray-800 active:scale-[0.99] transition-all">
+                                Agregar a la bolsa
                             </button>
                         </div>
-
-                        <button type="submit"
-                                class="flex-1 bg-gray-900 text-white rounded-lg h-11 text-xs font-bold uppercase tracking-wider hover:bg-gray-800 active:scale-[0.99] transition-all">
-                            Agregar a la bolsa
-                        </button>
-                    </div>
-                </form>
-            </div>
+                    </form>
+                </div>
+            @endif
 
         </div>
     </div>
@@ -293,6 +317,12 @@
         box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08), inset 0 0 0 4px var(--color), inset 0 0 0 5.5px #aaa;
     }
 
+    .color-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+        filter: grayscale(1);
+    }
+
     .talla-btn {
         box-sizing: border-box;
         font-weight: 600;
@@ -349,21 +379,7 @@
     const variantes = @json($producto->variantes);
     const enCarrito = @json($enCarrito ?? []);
     const isAuth = {{ Auth::check() ? 'true' : 'false' }};
-
-    @php
-        $variantesConImagenes = $producto->variantes->map(function ($v) {
-            return [
-                'id_variante' => $v->id_variante,
-                'color'       => $v->color,
-                'talla'       => $v->talla,
-                'stock'       => $v->stock,
-                'imagenes'    => $v->imagenes
-                    ->map(fn($i) => url('/api/imagen/' . $i->imagen))
-                    ->toArray(),
-            ];
-        });
-    @endphp
-
+    const productoDisponible = @json($productoDisponible);
     const variantesConImagenes = @json($variantesConImagenes);
     const todasLasImagenesJs = @json($todasLasImagenes);
 
@@ -371,8 +387,32 @@
     let tallaSeleccionada = "";
     let cantidad = 1;
     let stockMaximo = 0;
-    let stockEnCarrito = 0;
     let indiceImagenActual = 0;
+
+    function stockDisponibleVariante(variante) {
+        return Math.max(
+            0,
+            parseInt(variante.stock_disponible ?? variante.stock) || 0
+        );
+    }
+
+    function cantidadEnCarrito(variante) {
+        return Math.max(
+            0,
+            parseInt(enCarrito[variante.id_variante] || 0)
+        );
+    }
+
+    function unidadesParaAgregar(variante) {
+        return Math.max(
+            0,
+            stockDisponibleVariante(variante) - cantidadEnCarrito(variante)
+        );
+    }
+
+    function varianteTieneStock(variante) {
+        return variante && stockDisponibleVariante(variante) > 0;
+    }
 
     function actualizarFlechas() {
         const btnPrev = document.getElementById('btn-prev-img');
@@ -380,17 +420,12 @@
 
         if (!btnPrev || !btnNext) return;
 
-        if (indiceImagenActual === 0) {
-            btnPrev.classList.add('hidden');
-        } else {
-            btnPrev.classList.remove('hidden');
-        }
+        btnPrev.classList.toggle('hidden', indiceImagenActual === 0);
 
-        if (indiceImagenActual === todasLasImagenesJs.length - 1) {
-            btnNext.classList.add('hidden');
-        } else {
-            btnNext.classList.remove('hidden');
-        }
+        btnNext.classList.toggle(
+            'hidden',
+            indiceImagenActual >= todasLasImagenesJs.length - 1
+        );
     }
 
     function imagenAnterior() {
@@ -475,7 +510,7 @@
         const btnPlus = document.getElementById('btn-plus');
         const display = document.getElementById('cantidad-display');
 
-        if (!tallaSeleccionada || stockMaximo === 0) {
+        if (!tallaSeleccionada || stockMaximo <= 0) {
             btnMinus.disabled = true;
             btnPlus.disabled = true;
 
@@ -502,7 +537,9 @@
         btnPlus.disabled = cantidad >= stockMaximo;
     }
 
-    function seleccionarColor(elemento, nombre, hex) {
+    function seleccionarColor(elemento, nombre) {
+        if (elemento.disabled) return;
+
         colorSeleccionado = nombre;
 
         document.getElementById('color-seleccionado').innerText = nombre;
@@ -526,11 +563,13 @@
 
         tallaSeleccionada = "";
         document.getElementById('input-talla').value = "";
+        document.getElementById('input-variante').value = "";
 
         reiniciarCantidad();
 
-        document.getElementById('toast-error').classList.remove('opacity-100');
-        document.getElementById('toast-error').classList.add('opacity-0');
+        const toast = document.getElementById('toast-error');
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
 
         bloquearTallasPorColor();
         actualizarVarianteYStock();
@@ -557,33 +596,32 @@
         actualizarVarianteYStock();
     }
 
-    function actualizarVarianteYStock() {
+    function buscarVarianteSeleccionada() {
         if (!colorSeleccionado || !tallaSeleccionada) {
-            stockMaximo = 0;
-            actualizarControlesCantidad();
-            return;
+            return null;
         }
 
-        const variante = variantes.find(v =>
+        return variantes.find(v =>
             v.color &&
             v.talla &&
             v.color.trim().toLowerCase() === colorSeleccionado.trim().toLowerCase() &&
             v.talla.trim().toLowerCase() === tallaSeleccionada.trim().toLowerCase()
-        );
+        ) ?? null;
+    }
 
-        if (!variante) {
+    function actualizarVarianteYStock() {
+        const variante = buscarVarianteSeleccionada();
+
+        if (!variante || !varianteTieneStock(variante)) {
             stockMaximo = 0;
+            document.getElementById('input-variante').value = '';
             actualizarControlesCantidad();
             return;
         }
 
         document.getElementById('input-variante').value = variante.id_variante;
 
-        stockEnCarrito = parseInt(enCarrito[variante.id_variante] || 0);
-
-        const totalStock = parseInt(variante.stock) || 0;
-
-        stockMaximo = Math.max(totalStock - stockEnCarrito, 0);
+        stockMaximo = unidadesParaAgregar(variante);
 
         actualizarControlesCantidad();
     }
@@ -599,21 +637,34 @@
                 v.talla.trim().toLowerCase() === talla.trim().toLowerCase()
             );
 
-            if (!variante) {
-                btn.disabled = true;
-                btn.classList.add('talla-bloqueada');
-            } else {
-                const enCarritoCant = parseInt(enCarrito[variante.id_variante] || 0);
-                const disponible = (parseInt(variante.stock) || 0) - enCarritoCant;
+            const disponible = varianteTieneStock(variante);
 
-                if (disponible <= 0) {
-                    btn.disabled = true;
-                    btn.classList.add('talla-bloqueada');
-                } else {
-                    btn.disabled = false;
-                    btn.classList.remove('talla-bloqueada');
-                }
+            btn.disabled = !disponible;
+            btn.classList.toggle('talla-bloqueada', !disponible);
+
+            if (!disponible && tallaSeleccionada === talla) {
+                btn.classList.remove('talla-activa');
+                tallaSeleccionada = '';
+                document.getElementById('input-talla').value = '';
+                document.getElementById('input-variante').value = '';
+                stockMaximo = 0;
             }
+        });
+
+        actualizarControlesCantidad();
+    }
+
+    function bloquearColoresSinStock() {
+        document.querySelectorAll('.color-btn').forEach(btn => {
+            const color = (btn.dataset.color || '').trim().toLowerCase();
+
+            const tieneDisponibilidad = variantes.some(v =>
+                v.color &&
+                v.color.trim().toLowerCase() === color &&
+                varianteTieneStock(v)
+            );
+
+            btn.disabled = !tieneDisponibilidad;
         });
     }
 
@@ -647,53 +698,56 @@
         toast.classList.add('opacity-100');
     }
 
-    document.getElementById('form-carrito').addEventListener('submit', function(e) {
+    document.getElementById('form-carrito')?.addEventListener('submit', function(e) {
         const talla = document.getElementById('input-talla').value;
+        const varianteId = document.getElementById('input-variante').value;
 
         if (!isAuth) {
             return;
         }
 
-        if (!talla) {
+        if (!colorSeleccionado || !talla || !varianteId) {
             e.preventDefault();
-            mostrarToast('Debes seleccionar una talla antes de añadir.');
+            mostrarToast('Debes seleccionar un color y una talla disponibles.');
+            return;
+        }
+
+        const variante = variantes.find(v =>
+            String(v.id_variante) === String(varianteId)
+        );
+
+        if (
+            !variante ||
+            !varianteTieneStock(variante) ||
+            unidadesParaAgregar(variante) < cantidad
+        ) {
+            e.preventDefault();
+            mostrarToast('La cantidad seleccionada ya no está disponible. Actualiza la página.');
         }
     });
 
     document.addEventListener('DOMContentLoaded', function () {
         actualizarFlechas();
 
-        const primera = variantesConImagenes[0];
+        if (!productoDisponible) return;
 
-        if (!primera) return;
+        bloquearColoresSinStock();
 
-        const btnColor = document.querySelector(
-            `.color-btn[data-color="${primera.color}"]`
-        );
+        const primerColorDisponible = Array.from(
+            document.querySelectorAll('.color-btn')
+        ).find(btn => !btn.disabled);
 
-        if (btnColor) {
-            colorSeleccionado = primera.color;
-
-            document.getElementById('color-seleccionado').innerText = primera.color;
-            document.getElementById('input-color').value = primera.color;
-
-            document.querySelectorAll('.color-btn').forEach(b => {
-                b.classList.remove('color-activo', 'color-activo-negro');
+        if (primerColorDisponible) {
+            seleccionarColor(
+                primerColorDisponible,
+                primerColorDisponible.dataset.color
+            );
+        } else {
+            document.querySelectorAll('.talla-btn').forEach(btn => {
+                btn.disabled = true;
+                btn.classList.add('talla-bloqueada');
             });
-
-            if (btnColor.dataset.claro === '1') {
-                btnColor.classList.add('color-activo-negro');
-            } else {
-                btnColor.classList.add('color-activo');
-            }
-
-            bloquearTallasPorColor();
         }
-
-        tallaSeleccionada = "";
-        document.getElementById('input-talla').value = "";
-
-        actualizarControlesCantidad();
     });
 </script>
 @endpush

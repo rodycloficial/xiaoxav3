@@ -38,34 +38,53 @@ class CarritoProductoResource extends JsonResource
 
         $estadoProducto = $this->estado_producto;
 
-        $disponible = filter_var(
+        $activo = filter_var(
             $estadoProducto,
             FILTER_VALIDATE_BOOLEAN,
             FILTER_NULL_ON_FAILURE
         );
 
-        if ($disponible === null) {
-            $disponible = mb_strtolower(
+        if ($activo === null) {
+            $activo = mb_strtolower(
                 trim((string) $estadoProducto)
             ) === 'activo';
         }
 
+        $stockReal = 0;
+        $stockDisponible = 0;
+
+        if ($this->relationLoaded('variantes')) {
+            foreach ($this->variantes as $variante) {
+                $stockReal += max(0, (int) $variante->stock);
+
+                $stockDisponible += max(
+                    0,
+                    (int) (
+                        $variante->stock_disponible
+                        ?? $variante->stock
+                    )
+                );
+            }
+        }
+
         return [
-            'id_producto'      => $this->id_producto,
-            'titulo'           => $this->nombre_producto,
-            'detalles'         => $detalles,
-            'precio'           => (float) $this->precio,
-            'precio_oferta'    => $this->precio_oferta !== null
+            'id_producto' => $this->id_producto,
+            'titulo' => $this->nombre_producto,
+            'detalles' => $detalles,
+            'precio' => (float) $this->precio,
+            'precio_oferta' => $this->precio_oferta !== null
                 ? (float) $this->precio_oferta
                 : null,
-            'marca'            => $this->marca,
+            'marca' => $this->marca,
             'imagen_principal' => $imagenPrincipal,
-            'imagenes'         => $imagenes,
-            'categoria'        => $this->categoria?->nombre_categoria,
-            'id_categoria'     => $this->id_categoria,
-            'stock'            => (int) ($this->stock ?? 0),
-            'disponible'       => $disponible,
-            'en_oferta'        => $this->precio_oferta !== null,
+            'imagenes' => $imagenes,
+            'categoria' => $this->categoria?->nombre_categoria,
+            'id_categoria' => $this->id_categoria,
+            'stock' => $stockDisponible,
+            'stock_real' => $stockReal,
+            'stock_disponible' => $stockDisponible,
+            'disponible' => $activo && $stockDisponible > 0,
+            'en_oferta' => $this->precio_oferta !== null,
         ];
     }
 }

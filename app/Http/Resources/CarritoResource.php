@@ -1,5 +1,4 @@
 <?php
-// app/Http/Resources/CarritoResource.php
 
 namespace App\Http\Resources;
 
@@ -9,17 +8,28 @@ class CarritoResource extends JsonResource
 {
     public function toArray($request)
     {
-        $items = DetalleCarritoResource::collection($this->whenLoaded('detalles'));
-        
+        $items = DetalleCarritoResource::collection(
+            $this->whenLoaded('detalles')
+        );
+
         $total = 0;
         $cantidadTotal = 0;
-        
-        foreach ($this->detalles as $detalle) {
-            if ($detalle->variante && $detalle->variante->producto) {
-                $precio = $detalle->variante->producto->precio_oferta ?? $detalle->variante->producto->precio;
-                $total += $precio * $detalle->cantidad;
-                $cantidadTotal += $detalle->cantidad;
+
+        foreach ($this->detalles ?? [] as $detalle) {
+            if ($detalle->getAttribute('disponible') === false) {
+                continue;
             }
+
+            $producto = $detalle->variante?->producto;
+
+            if (!$producto) {
+                continue;
+            }
+
+            $precio = $producto->precio_oferta ?? $producto->precio;
+
+            $total += $precio * $detalle->cantidad;
+            $cantidadTotal += (int) $detalle->cantidad;
         }
 
         return [
