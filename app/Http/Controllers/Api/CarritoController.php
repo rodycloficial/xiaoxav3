@@ -276,24 +276,32 @@ class CarritoController extends Controller
         $idUsuario = Auth::id();
 
         $query = Cupon::where('estado_cupon', 1)
-            ->where('fecha_vencimiento', '>=', now());
+            ->where('fecha_vencimiento', '>=', now()->toDateString());
 
         if ($idUsuario) {
-            $query->whereDoesntHave('usos', function ($q) use ($idUsuario) {
-                $q->where('id_usuario', $idUsuario);
-            });
+            $query->withExists([
+                'usos as usado' => function ($q) use ($idUsuario) {
+                    $q->where('id_usuario', $idUsuario);
+                },
+            ]);
         }
 
         $cupones = $query
             ->orderBy('fecha_vencimiento', 'asc')
             ->get()
-            ->map(function ($cupon) {
+            ->map(function ($cupon) use ($idUsuario) {
+                $usado = $idUsuario
+                    ? (bool) $cupon->usado
+                    : false;
+
                 return [
                     'id_cupon' => $cupon->id_cupon,
                     'codigo' => $cupon->codigo_cupon,
                     'monto' => (float) $cupon->monto_cupon,
                     'monto_minimo' => (float) $cupon->monto_compra_minima,
                     'fecha_vencimiento' => $cupon->fecha_vencimiento->format('Y-m-d'),
+                    'usado' => $usado,
+                    'disponible' => !$usado,
                 ];
             });
 
