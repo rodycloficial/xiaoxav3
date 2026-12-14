@@ -246,6 +246,27 @@
     </div>
 </main>
 
+@if(session('error'))
+    <div id="toast-producto-no-disponible"
+         role="alert"
+         aria-live="assertive"
+         class="fixed bottom-6 left-1/2 z-[9999] w-[calc(100%-32px)] max-w-md -translate-x-1/2 translate-y-4 opacity-0 pointer-events-none transition-all duration-300">
+
+        <div class="flex items-center justify-between gap-4 rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
+            <p class="flex-1 text-left text-sm font-medium leading-relaxed">
+                {{ session('error') }}
+            </p>
+
+            <button type="button"
+                    onclick="cerrarToastProducto()"
+                    aria-label="Cerrar mensaje"
+                    class="shrink-0 flex items-center justify-center text-white/80 hover:text-white transition-colors">
+                <x-heroicon-o-x-mark class="w-5 h-5" />
+            </button>
+        </div>
+    </div>
+@endif
+
 @endsection
 
 @push('styles')
@@ -726,27 +747,49 @@
         }
     });
 
+    function cerrarToastProducto() {
+        const toast = document.getElementById('toast-producto-no-disponible');
+
+        if (!toast) return;
+
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', 'translate-y-4', 'pointer-events-none');
+    }
+
     document.addEventListener('DOMContentLoaded', function () {
         actualizarFlechas();
 
-        if (!productoDisponible) return;
+        if (productoDisponible) {
+            bloquearColoresSinStock();
 
-        bloquearColoresSinStock();
+            const primerColorDisponible = Array.from(
+                document.querySelectorAll('.color-btn')
+            ).find(btn => !btn.disabled);
 
-        const primerColorDisponible = Array.from(
-            document.querySelectorAll('.color-btn')
-        ).find(btn => !btn.disabled);
+            if (primerColorDisponible) {
+                seleccionarColor(
+                    primerColorDisponible,
+                    primerColorDisponible.dataset.color
+                );
+            } else {
+                document.querySelectorAll('.talla-btn').forEach(btn => {
+                    btn.disabled = true;
+                    btn.classList.add('talla-bloqueada');
+                });
+            }
+        }
 
-        if (primerColorDisponible) {
-            seleccionarColor(
-                primerColorDisponible,
-                primerColorDisponible.dataset.color
-            );
-        } else {
-            document.querySelectorAll('.talla-btn').forEach(btn => {
-                btn.disabled = true;
-                btn.classList.add('talla-bloqueada');
+        const toast = document.getElementById('toast-producto-no-disponible');
+
+        if (toast) {
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', 'translate-y-4', 'pointer-events-none');
+                toast.classList.add('opacity-100', 'translate-y-0');
             });
+
+            setTimeout(() => {
+                cerrarToastProducto();
+            }, 3500);
         }
     });
 </script>

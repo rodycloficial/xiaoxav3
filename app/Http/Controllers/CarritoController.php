@@ -66,38 +66,48 @@ class CarritoController extends Controller
         $cantidad = max(1, (int) ($request->cantidad ?? 1));
 
         if ($idVariante <= 0) {
-            return redirect()->route('carrito.index');
+            return redirect()->back()->with('error', 'Producto no disponible');
         }
-
-        $carrito = Carrito::firstOrCreate([
-            'id_usuario' => Auth::id(),
-        ]);
 
         $variante = ProductoVariante::with([
             'producto',
             'imagenes',
-        ])->findOrFail($idVariante);
+        ])->find($idVariante);
 
         if (
+            !$variante ||
             !$variante->producto ||
+            (int) $variante->id_producto !== (int) $id ||
             (int) $variante->producto->estado_producto !== 1
         ) {
-            return redirect()->route('carrito.index');
+            return redirect()->back()->with('error', 'Producto no disponible');
         }
 
         $stocks = $this->reservas->obtenerStockDisponibleVariantes([
             $idVariante,
         ]);
 
-        $stockDisponible = max(0, (int) ($stocks[$idVariante] ?? 0));
+        $stockDisponible = max(
+            0,
+            (int) ($stocks[$idVariante] ?? 0)
+        );
 
         if ($stockDisponible <= 0) {
-            return redirect()->route('carrito.index');
+            return redirect()->back()->with('error', 'Producto no disponible');
         }
 
-        $detalle = DetalleCarrito::where('id_carrito', $carrito->id_carrito)
-            ->where('id_variante', $idVariante)
-            ->first();
+        $carritoExistente = Carrito::where('id_usuario', Auth::id())->first();
+
+        $detalle = null;
+
+        if ($carritoExistente) {
+            $detalle = DetalleCarrito::where(
+                'id_carrito',
+                $carritoExistente->id_carrito
+            )
+                ->where('id_variante', $idVariante)
+                ->first();
+        }
 
         $yaEnCarrito = $detalle ? (int) $detalle->cantidad : 0;
 
@@ -107,7 +117,7 @@ class CarritoController extends Controller
         );
 
         if ($cantidadDisponibleParaAgregar <= 0) {
-            return redirect()->route('carrito.index');
+            return redirect()->back()->with('error', 'Producto no disponible');
         }
 
         $cantidadAgregar = min(
@@ -116,6 +126,10 @@ class CarritoController extends Controller
         );
 
         $nuevaCantidad = $yaEnCarrito + $cantidadAgregar;
+
+        $carrito = $carritoExistente ?? Carrito::firstOrCreate([
+            'id_usuario' => Auth::id(),
+        ]);
 
         if ($detalle) {
             $detalle->cantidad = $nuevaCantidad;
