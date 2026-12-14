@@ -56,7 +56,7 @@ class ReservaStockService
 
         return $resultado;
     }
-
+    
     public function estadoPagoReferencia(string $referencia): string
     {
         $token = config('services.mercadopago.access_token')
@@ -67,32 +67,30 @@ class ReservaStockService
         }
 
         try {
-            $ahora = now();
-
             $response = Http::withToken($token)
                 ->acceptJson()
-                ->timeout(6)
+                ->timeout(10)
                 ->get('https://api.mercadopago.com/v1/payments/search', [
                     'sort' => 'date_created',
                     'criteria' => 'desc',
                     'external_reference' => $referencia,
                     'range' => 'date_created',
-                    'begin_date' => $ahora->copy()->subDays(4)->toIso8601String(),
-                    'end_date' => $ahora->toIso8601String(),
+                    'begin_date' => 'NOW-4DAYS',
+                    'end_date' => 'NOW',
                     'limit' => 20,
                     'offset' => 0,
                 ]);
 
             if (!$response->successful()) {
                 report(new \RuntimeException(
-                    'No se pudo consultar el estado de pago en Mercado Pago. HTTP ' .
-                    $response->status()
+                    'Error consultando pagos en Mercado Pago. HTTP ' .
+                    $response->status() . ': ' . $response->body()
                 ));
 
                 return 'unknown';
             }
 
-            $pagos = $response->json('results', []);
+            $pagos = $response->json('results');
 
             if (!is_array($pagos)) {
                 return 'unknown';

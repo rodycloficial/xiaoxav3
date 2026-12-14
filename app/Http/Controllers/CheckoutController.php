@@ -206,7 +206,7 @@ class CheckoutController extends Controller
         $total = $subtotal;
         $referencia = 'CHK-' . Auth::id() . '-' . uniqid();
 
-        if (!$reservas->reservarVariantes($itemsReserva, $referencia, 300)) {
+        if (!$reservas->reservarVariantes($itemsReserva, $referencia, 30)) {
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
