@@ -142,20 +142,19 @@ class CheckoutApiController extends Controller
         foreach ($carrito->detalles as $detalle) {
             $variante = $detalle->variante;
             $producto = $variante?->producto;
+            $cantidad = (int) $detalle->cantidad;
 
             if (
                 !$variante ||
                 !$producto ||
                 !$producto->estado_producto ||
-                (int) $variante->stock < (int) $detalle->cantidad
+                $cantidad <= 0 ||
+                (int) $variante->stock < $cantidad
             ) {
-                continue;
-            }
-
-            $cantidad = (int) $detalle->cantidad;
-
-            if ($cantidad <= 0) {
-                continue;
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Hay un producto que ya no está disponible',
+                ], 409);
             }
 
             $precio = round(
@@ -269,7 +268,7 @@ class CheckoutApiController extends Controller
         if (!$reservaExitosa) {
             return response()->json([
                 'success' => false,
-                'message' => 'Algunos productos ya no tienen stock disponible. Actualiza tu carrito e inténtalo nuevamente.',
+                'message' => 'Hay un producto que ya no está disponible',
             ], 409);
         }
 
