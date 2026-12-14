@@ -88,19 +88,51 @@
                                 $totalItems = 0;
 
                                 if (Auth::check() && Auth::user()->hasVerifiedEmail()) {
-                                    $carrito = \App\Models\Carrito::where('id_usuario', Auth::id())->first();
+                                    $carrito = \App\Models\Carrito::where('id_usuario', Auth::id())
+                                        ->first();
 
                                     if ($carrito) {
-                                        $totalItems = \Illuminate\Support\Facades\DB::table('detalle_carrito')
+                                        $detalles = \Illuminate\Support\Facades\DB::table('detalle_carrito')
                                             ->join(
                                                 'producto_variante',
                                                 'detalle_carrito.id_variante',
                                                 '=',
                                                 'producto_variante.id_variante'
                                             )
+                                            ->join(
+                                                'producto',
+                                                'producto_variante.id_producto',
+                                                '=',
+                                                'producto.id_producto'
+                                            )
                                             ->where('detalle_carrito.id_carrito', $carrito->id_carrito)
-                                            ->where('producto_variante.stock', '>', 0)
-                                            ->sum('detalle_carrito.cantidad');
+                                            ->select(
+                                                'detalle_carrito.id_variante',
+                                                'detalle_carrito.cantidad',
+                                                'producto.estado_producto'
+                                            )
+                                            ->get();
+
+                                        $stocks = app(\App\Services\ReservaStockService::class)
+                                            ->obtenerStockDisponibleVariantes(
+                                                $detalles->pluck('id_variante')->unique()->values()->all()
+                                            );
+
+                                        foreach ($detalles as $detalle) {
+                                            $stockDisponible = max(
+                                                0,
+                                                (int) ($stocks[$detalle->id_variante] ?? 0)
+                                            );
+
+                                            $cantidad = (int) $detalle->cantidad;
+
+                                            if (
+                                                (int) $detalle->estado_producto === 1 &&
+                                                $stockDisponible >= $cantidad
+                                            ) {
+                                                $totalItems += $cantidad;
+                                            }
+                                        }
                                     }
                                 }
                             @endphp
