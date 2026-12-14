@@ -8,6 +8,7 @@ use App\Models\Cupon;
 use App\Models\Departamento;
 use App\Models\Provincia;
 use App\Models\Distrito;
+use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -16,6 +17,13 @@ use MercadoPago\Client\Preference\PreferenceClient;
 
 class CheckoutApiController extends Controller
 {
+    private ReservaStockService $reservaStockService;
+
+    public function __construct(ReservaStockService $reservaStockService)
+    {
+        $this->reservaStockService = $reservaStockService;
+    }
+
     public function departamentos()
     {
         $departamentos = Departamento::orderBy('nombre_departamento')
@@ -129,6 +137,7 @@ class CheckoutApiController extends Controller
         $subtotal = 0;
         $items = [];
         $itemsHistoricos = [];
+        $itemsReserva = [];
 
         foreach ($carrito->detalles as $detalle) {
             $variante = $detalle->variante;
@@ -171,6 +180,11 @@ class CheckoutApiController extends Controller
                 'sku' => $variante->sku,
                 'cantidad' => $cantidad,
                 'precio_unitario' => $precio,
+            ];
+
+            $itemsReserva[] = [
+                'id_variante' => (int) $variante->id_variante,
+                'cantidad' => $cantidad,
             ];
         }
 
@@ -246,13 +260,26 @@ class CheckoutApiController extends Controller
             'items' => $itemsHistoricos,
         ];
 
-        Cache::put(
-            "checkout:{$referencia}",
-            $checkoutData,
-            now()->addHours(2)
+        $reservaExitosa = $this->reservaStockService->reservarVariantes(
+            $itemsReserva,
+            $referencia,
+            300
         );
 
+        if (!$reservaExitosa) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Algunos productos ya no tienen stock disponible. Actualiza tu carrito e inténtalo nuevamente.',
+            ], 409);
+        }
+
         try {
+            Cache::put(
+                "checkout:{$referencia}",
+                $checkoutData,
+                now()->addHours(2)
+            );
+
             MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
 
             $client = new PreferenceClient();
@@ -279,6 +306,11 @@ class CheckoutApiController extends Controller
             $preference = $client->create($preferenceData);
 
         } catch (\Throwable $e) {
+            $this->reservaStockService->liberarVariantes(
+                $itemsReserva,
+                $referencia
+            );
+
             Cache::forget("checkout:{$referencia}");
 
             return response()->json([
