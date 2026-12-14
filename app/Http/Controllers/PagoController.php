@@ -9,6 +9,7 @@ use App\Models\DetallePedido;
 use App\Models\Pedido;
 use App\Models\Producto;
 use App\Models\ProductoVariante;
+use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -18,67 +19,76 @@ use MercadoPago\Client\Payment\PaymentClient;
 
 class PagoController extends Controller
 {
-    public function exito(Request $request)
+    public function exito(Request $request, ReservaStockService $reservas)
     {
         $pedido = null;
 
-        Log::info('Retorno de Mercado Pago a página de éxito', [
-            'status' => $request->status,
-            'payment_id' => $request->payment_id,
-            'external_reference' => $request->external_reference,
-        ]);
+        if ($request->filled('payment_id') && $request->filled('external_reference')) {
+            try {
+                MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
 
-        if (
-            $request->status === 'approved'
-            && $request->payment_id
-            && $request->external_reference
-        ) {
-            $pedido = $this->crearPedidoSiNoExiste(
-                $request->external_reference,
-                (string) $request->payment_id
-            );
-        }
+                $client = new PaymentClient();
+                $payment = $client->get($request->payment_id);
 
-        if (!$pedido) {
-            Log::warning('No se pudo obtener o crear el pedido desde la página de éxito', [
-                'payment_id' => $request->payment_id,
-                'external_reference' => $request->external_reference,
-                'status' => $request->status,
-            ]);
+                $referencia = (string) $request->external_reference;
+
+                if (
+                    $payment->status === 'approved' &&
+                    (string) $payment->external_reference === $referencia
+                ) {
+                    $data = Cache::get("checkout:{$referencia}");
+
+                    $pedidoExistente = Pedido::where(
+                        'payment_id',
+                        (string) $payment->id
+                    )->first();
+
+                    if (
+                        $data &&
+                        !$this->pagoCoincideConCheckout($payment, $data)
+                    ) {
+                        Log::error('El pago aprobado no coincide con los datos del checkout.', [
+                            'payment_id' => $payment->id,
+                            'external_reference' => $referencia,
+                            'transaction_amount' => $payment->transaction_amount ?? null,
+                            'currency_id' => $payment->currency_id ?? null,
+                            'checkout_total' => $data['total'] ?? null,
+                        ]);
+                    } elseif ($data || $pedidoExistente) {
+                        $pedido = $this->crearPedidoSiNoExiste(
+                            $referencia,
+                            (string) $payment->id,
+                            $reservas
+                        );
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::error('Error verificando el pago desde la página de éxito.', [
+                    'payment_id' => $request->payment_id,
+                    'external_reference' => $request->external_reference,
+                    'message' => $e->getMessage(),
+                ]);
+            }
         }
 
         return view('pagos.exito', compact('pedido'));
     }
 
-    public function fallo(Request $request)
+    public function fallo()
     {
-        if ($request->external_reference) {
-            Cache::forget("checkout:{$request->external_reference}");
-        }
-
         return view('pagos.fallo');
     }
 
-    public function pendiente(Request $request)
+    public function pendiente()
     {
         return view('pagos.pendiente');
     }
 
-    public function webhook(Request $request)
+    public function webhook(Request $request, ReservaStockService $reservas)
     {
         $paymentId = $request->input('data.id') ?? $request->input('id');
 
-        Log::info('Notificación recibida de Mercado Pago', [
-            'payment_id' => $paymentId,
-            'type' => $request->input('type'),
-            'topic' => $request->input('topic'),
-        ]);
-
         if (!$paymentId) {
-            Log::warning('Webhook de Mercado Pago recibido sin identificador de pago', [
-                'payload' => $request->all(),
-            ]);
-
             return response()->json(['status' => 'ignored'], 200);
         }
 
@@ -88,237 +98,420 @@ class PagoController extends Controller
             $client = new PaymentClient();
             $payment = $client->get($paymentId);
 
-            Log::info('Información del pago consultada en Mercado Pago', [
-                'payment_id' => $payment->id,
-                'status' => $payment->status,
-                'external_reference' => $payment->external_reference,
-            ]);
+            $referencia = $payment->external_reference;
 
-            if ($payment->status === 'approved' && $payment->external_reference) {
-                $pedido = $this->crearPedidoSiNoExiste(
-                    $payment->external_reference,
-                    (string) $payment->id
-                );
-
-                if ($pedido) {
-                    Log::info('Pedido procesado correctamente desde webhook', [
-                        'pedido_id' => $pedido->id_pedido,
-                        'payment_id' => $payment->id,
-                        'external_reference' => $payment->external_reference,
-                    ]);
-                } else {
-                    Log::warning('El webhook no pudo crear u obtener el pedido', [
-                        'payment_id' => $payment->id,
-                        'external_reference' => $payment->external_reference,
-                    ]);
-                }
-            } else {
-                Log::info('El pago no está aprobado o no tiene referencia externa', [
-                    'payment_id' => $payment->id,
-                    'status' => $payment->status,
-                    'external_reference' => $payment->external_reference,
-                ]);
+            if (!$referencia) {
+                return response()->json(['status' => 'ignored'], 200);
             }
 
+            $referencia = (string) $referencia;
+            $data = Cache::get("checkout:{$referencia}");
+
+            $pedidoExistente = Pedido::where(
+                'payment_id',
+                (string) $payment->id
+            )->first();
+
+            if (!$data && !$pedidoExistente) {
+                Log::warning('No se encontraron datos del checkout para la notificación de Mercado Pago.', [
+                    'payment_id' => $payment->id,
+                    'external_reference' => $referencia,
+                    'status' => $payment->status,
+                ]);
+
+                return response()->json(['status' => 'checkout_data_missing'], 500);
+            }
+
+            if (
+                $data &&
+                !$this->pagoCoincideConCheckout($payment, $data)
+            ) {
+                Log::error('El pago notificado no coincide con el importe o moneda del checkout.', [
+                    'payment_id' => $payment->id,
+                    'external_reference' => $referencia,
+                    'status' => $payment->status,
+                    'transaction_amount' => $payment->transaction_amount ?? null,
+                    'currency_id' => $payment->currency_id ?? null,
+                    'checkout_total' => $data['total'] ?? null,
+                ]);
+
+                return response()->json(['status' => 'payment_data_mismatch'], 400);
+            }
+
+            $idsVariantes = collect($data['items'] ?? [])
+                ->pluck('id_variante')
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($payment->status === 'approved') {
+                $pedido = $this->crearPedidoSiNoExiste(
+                    $referencia,
+                    (string) $payment->id,
+                    $reservas
+                );
+
+                if (!$pedido) {
+                    Log::error('Mercado Pago aprobó el pago, pero no se pudo crear el pedido.', [
+                        'payment_id' => $payment->id,
+                        'external_reference' => $referencia,
+                    ]);
+
+                    return response()->json(['status' => 'order_pending'], 500);
+                }
+
+                return response()->json(['status' => 'ok'], 200);
+            }
+
+            if (in_array(
+                $payment->status,
+                ['pending', 'in_process', 'authorized'],
+                true
+            )) {
+                if (!$idsVariantes) {
+                    return response()->json(['status' => 'checkout_data_missing'], 500);
+                }
+
+                $reservada = $reservas->extenderVariantes(
+                    $idsVariantes,
+                    $referencia,
+                    259200
+                );
+
+                if (!$reservada) {
+                    $reservada = $reservas->reservarVariantes(
+                        $idsVariantes,
+                        $referencia,
+                        259200
+                    );
+                }
+
+                if (!$reservada) {
+                    Log::warning('No se pudo mantener la reserva de un pago pendiente.', [
+                        'payment_id' => $payment->id,
+                        'status' => $payment->status,
+                        'external_reference' => $referencia,
+                        'variantes' => $idsVariantes,
+                    ]);
+
+                    return response()->json(['status' => 'reservation_conflict'], 500);
+                }
+
+                Log::info('Reserva de stock mantenida por pago pendiente o en proceso.', [
+                    'payment_id' => $payment->id,
+                    'status' => $payment->status,
+                    'external_reference' => $referencia,
+                    'variantes' => $idsVariantes,
+                ]);
+
+                return response()->json(['status' => 'ok'], 200);
+            }
+
+            if (in_array(
+                $payment->status,
+                ['rejected', 'cancelled', 'expired'],
+                true
+            )) {
+                $estadoGeneral = $reservas->estadoPagoReferencia($referencia);
+
+                if ($estadoGeneral === 'unknown') {
+                    Log::warning('No se pudo comprobar el estado de todos los pagos de la referencia.', [
+                        'payment_id' => $payment->id,
+                        'external_reference' => $referencia,
+                    ]);
+
+                    return response()->json([
+                        'status' => 'payment_status_unavailable',
+                    ], 500);
+                }
+
+                if (in_array($estadoGeneral, ['active', 'approved'], true)) {
+                    return response()->json([
+                        'status' => 'another_payment_is_active',
+                    ], 200);
+                }
+
+                if (!in_array($estadoGeneral, ['final', 'no_payment'], true)) {
+                    return response()->json([
+                        'status' => 'payment_status_unavailable',
+                    ], 500);
+                }
+
+                if ($idsVariantes) {
+                    $reservas->liberarVariantes($idsVariantes, $referencia);
+                }
+
+                Cache::forget("checkout:{$referencia}");
+
+                Log::info('Reserva liberada porque todos los intentos de pago terminaron sin aprobación.', [
+                    'payment_id' => $payment->id,
+                    'status' => $payment->status,
+                    'external_reference' => $referencia,
+                ]);
+
+                return response()->json(['status' => 'ok'], 200);
+            }
+
+            return response()->json(['status' => 'ignored'], 200);
+
         } catch (\Throwable $e) {
-            Log::error('Error procesando webhook de Mercado Pago', [
+            Log::error('Error procesando la notificación de Mercado Pago.', [
                 'payment_id' => $paymentId,
                 'message' => $e->getMessage(),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
-        }
 
-        return response()->json(['status' => 'ok'], 200);
+            return response()->json(['status' => 'error'], 500);
+        }
     }
 
-    private function crearPedidoSiNoExiste(string $referencia, string $paymentId): ?Pedido
+    private function pagoCoincideConCheckout($payment, array $data): bool
     {
-        Log::info('Iniciando proceso de creación de pedido', [
-            'referencia' => $referencia,
-            'payment_id' => $paymentId,
-        ]);
-
-        $existente = Pedido::with('detalles')
-            ->where('payment_id', $paymentId)
-            ->first();
-
-        if ($existente) {
-            $this->marcarComoCompletado($referencia, $existente);
-
-            return $existente;
-        }
-
-        $data = Cache::get("checkout:{$referencia}");
-
         if (
-            !$data ||
-            empty($data['items']) ||
-            !is_array($data['items'])
+            !isset($payment->transaction_amount) ||
+            !isset($payment->currency_id) ||
+            !isset($data['total'])
         ) {
-            Log::warning('No se encontraron datos válidos del checkout en Cache', [
-                'referencia' => $referencia,
-                'payment_id' => $paymentId,
-            ]);
-
-            return null;
+            return false;
         }
 
+        $importePago = round((float) $payment->transaction_amount, 2);
+        $importeCheckout = round((float) $data['total'], 2);
+
+        return abs($importePago - $importeCheckout) < 0.01
+            && $payment->currency_id === 'PEN';
+    }
+
+    private function crearPedidoSiNoExiste(
+        string $referencia,
+        string $paymentId,
+        ReservaStockService $reservas
+    ): ?Pedido {
         try {
-            $pedido = DB::transaction(function () use ($data, $paymentId) {
+            return Cache::lock("checkout-procesar:{$referencia}", 120)
+                ->block(15, function () use ($referencia, $paymentId, $reservas) {
+                    $pedidoPagado = Cache::get("checkout-pagado:{$referencia}");
 
-                $existe = Pedido::where('payment_id', $paymentId)->first();
+                    if (!empty($pedidoPagado['id_pedido'])) {
+                        $pedido = Pedido::with('detalles')
+                            ->find($pedidoPagado['id_pedido']);
 
-                if ($existe) {
-                    return $existe;
-                }
+                        if ($pedido) {
+                            if (
+                                !empty($pedido->payment_id) &&
+                                (string) $pedido->payment_id !== $paymentId
+                            ) {
+                                Log::warning('Se detectó otro pago aprobado para una referencia que ya tiene un pedido.', [
+                                    'referencia' => $referencia,
+                                    'payment_id_nuevo' => $paymentId,
+                                    'payment_id_pedido' => $pedido->payment_id,
+                                    'pedido_id' => $pedido->id_pedido,
+                                ]);
+                            }
 
-                $variantes = [];
-                $idsVariantes = [];
-
-                foreach ($data['items'] as $item) {
-                    $idVariante = (int) ($item['id_variante'] ?? 0);
-                    $cantidad = (int) ($item['cantidad'] ?? 0);
-
-                    if ($idVariante <= 0 || $cantidad <= 0) {
-                        throw new \Exception('Los datos de un producto del checkout no son válidos.');
+                            return $pedido;
+                        }
                     }
 
-                    $variante = ProductoVariante::lockForUpdate()
-                        ->find($idVariante);
+                    $existente = Pedido::with('detalles')
+                        ->where('payment_id', $paymentId)
+                        ->first();
 
-                    if (!$variante) {
-                        throw new \Exception(
-                            "No se encontró la variante {$idVariante}."
+                    if ($existente) {
+                        $this->marcarComoCompletado($referencia, $existente);
+
+                        $data = Cache::get("checkout:{$referencia}");
+
+                        $reservas->liberarVariantes(
+                            collect($data['items'] ?? [])
+                                ->pluck('id_variante')
+                                ->all(),
+                            $referencia
                         );
+
+                        Cache::forget("checkout:{$referencia}");
+
+                        return $existente;
                     }
 
-                    $producto = Producto::lockForUpdate()
-                        ->find($variante->id_producto);
+                    $data = Cache::get("checkout:{$referencia}");
 
                     if (
-                        !$producto ||
-                        !$producto->estado_producto ||
-                        (int) $variante->stock < $cantidad
+                        !$data ||
+                        empty($data['items']) ||
+                        !is_array($data['items'])
                     ) {
-                        throw new \Exception(
-                            "Producto no disponible o stock insuficiente para la variante {$idVariante}."
-                        );
+                        Log::warning('No se encontraron datos válidos del checkout en Cache.', [
+                            'referencia' => $referencia,
+                            'payment_id' => $paymentId,
+                        ]);
+
+                        return null;
                     }
 
-                    $variantes[$idVariante] = [
-                        'variante' => $variante,
-                        'producto' => $producto,
-                    ];
+                    $pedido = DB::transaction(function () use ($data, $paymentId) {
+                        $existe = Pedido::where('payment_id', $paymentId)->first();
 
-                    $idsVariantes[] = $idVariante;
-                }
+                        if ($existe) {
+                            return $existe;
+                        }
 
-                $cupon = null;
+                        $variantes = [];
+                        $idsVariantes = [];
 
-                if (!empty($data['id_cupon'])) {
-                    $cupon = Cupon::lockForUpdate()
-                        ->find($data['id_cupon']);
+                        foreach ($data['items'] as $item) {
+                            $idVariante = (int) ($item['id_variante'] ?? 0);
+                            $cantidad = (int) ($item['cantidad'] ?? 0);
 
-                    if (!$cupon) {
-                        throw new \Exception('No se encontró el cupón del checkout.');
-                    }
+                            if ($idVariante <= 0 || $cantidad <= 0) {
+                                throw new \Exception('Los datos de un producto del checkout no son válidos.');
+                            }
 
-                    $cuponYaUsado = CuponUsado::where('id_cupon', $cupon->id_cupon)
-                        ->where('id_usuario', $data['id_usuario'])
-                        ->exists();
+                            $variante = ProductoVariante::lockForUpdate()
+                                ->find($idVariante);
 
-                    if ($cuponYaUsado) {
-                        throw new \Exception(
-                            'El usuario ya utilizó este cupón en otro pedido.'
-                        );
-                    }
-                }
+                            if (!$variante) {
+                                throw new \Exception(
+                                    "No se encontró la variante {$idVariante}."
+                                );
+                            }
 
-                $pedido = Pedido::create([
-                    'numero_pedido'     => $this->generarNumeroPedido(),
-                    'fecha_pedido'      => now(),
-                    'subtotal'          => $data['subtotal'],
-                    'descuento'         => $data['descuento'] ?? 0,
-                    'total_pedido'      => $data['total'],
-                    'estado_pedido'     => 'Pendiente',
-                    'payment_id'        => $paymentId,
-                    'id_usuario'        => $data['id_usuario'],
-                    'id_cupon'          => $data['id_cupon'] ?? null,
-                    'id_tipo_entrega'   => $data['id_tipo_entrega'],
-                    'id_departamento'   => $data['id_departamento'] ?? null,
-                    'id_provincia'      => $data['id_provincia'] ?? null,
-                    'id_distrito'       => $data['id_distrito'] ?? null,
-                    'direccion_entrega' => null,
-                    'tiempo_entrega'    => null,
-                ]);
+                            $producto = Producto::lockForUpdate()
+                                ->find($variante->id_producto);
 
-                foreach ($data['items'] as $item) {
-                    $idVariante = (int) $item['id_variante'];
+                            if (
+                                !$producto ||
+                                !$producto->estado_producto ||
+                                (int) $variante->stock < $cantidad
+                            ) {
+                                throw new \Exception(
+                                    "Producto no disponible o stock insuficiente para la variante {$idVariante}."
+                                );
+                            }
 
-                    $variante = $variantes[$idVariante]['variante'];
-                    $producto = $variantes[$idVariante]['producto'];
+                            $variantes[$idVariante] = [
+                                'variante' => $variante,
+                                'producto' => $producto,
+                            ];
 
-                    $cantidad = (int) $item['cantidad'];
-                    $precio = (float) $item['precio_unitario'];
+                            $idsVariantes[] = $idVariante;
+                        }
 
-                    DetallePedido::create([
-                        'id_pedido'       => $pedido->id_pedido,
-                        'id_variante'     => $variante->id_variante,
-                        'nombre_producto' => $item['nombre_producto'] ?? $producto->nombre_producto,
-                        'talla'           => $item['talla'] ?? $variante->talla,
-                        'color'           => $item['color'] ?? $variante->color,
-                        'sku'             => $item['sku'] ?? $variante->sku,
-                        'cantidad'        => $cantidad,
-                        'precio_unitario' => $precio,
-                        'subtotal'        => round($precio * $cantidad, 2),
-                    ]);
+                        $cupon = null;
 
-                    $variante->decrement('stock', $cantidad);
-                }
+                        if (!empty($data['id_cupon'])) {
+                            $cupon = Cupon::lockForUpdate()
+                                ->find($data['id_cupon']);
 
-                if ($cupon) {
-                    CuponUsado::create([
-                        'id_cupon' => $cupon->id_cupon,
-                        'id_usuario' => $data['id_usuario'],
+                            if (!$cupon) {
+                                throw new \Exception('No se encontró el cupón del checkout.');
+                            }
+
+                            $cuponYaUsado = CuponUsado::where('id_cupon', $cupon->id_cupon)
+                                ->where('id_usuario', $data['id_usuario'])
+                                ->exists();
+
+                            if ($cuponYaUsado) {
+                                throw new \Exception(
+                                    'El usuario ya utilizó este cupón en otro pedido.'
+                                );
+                            }
+                        }
+
+                        $pedido = Pedido::create([
+                            'numero_pedido' => $this->generarNumeroPedido(),
+                            'fecha_pedido' => now(),
+                            'subtotal' => $data['subtotal'],
+                            'descuento' => $data['descuento'] ?? 0,
+                            'total_pedido' => $data['total'],
+                            'estado_pedido' => 'Pendiente',
+                            'payment_id' => $paymentId,
+                            'id_usuario' => $data['id_usuario'],
+                            'id_cupon' => $data['id_cupon'] ?? null,
+                            'id_tipo_entrega' => $data['id_tipo_entrega'],
+                            'id_departamento' => $data['id_departamento'] ?? null,
+                            'id_provincia' => $data['id_provincia'] ?? null,
+                            'id_distrito' => $data['id_distrito'] ?? null,
+                            'direccion_entrega' => null,
+                            'tiempo_entrega' => null,
+                        ]);
+
+                        foreach ($data['items'] as $item) {
+                            $idVariante = (int) $item['id_variante'];
+
+                            $variante = $variantes[$idVariante]['variante'];
+
+                            $cantidad = (int) $item['cantidad'];
+                            $precio = (float) $item['precio_unitario'];
+
+                            DetallePedido::create([
+                                'id_pedido' => $pedido->id_pedido,
+                                'id_variante' => $variante->id_variante,
+                                'nombre_producto' => $item['nombre_producto'] ?? $variantes[$idVariante]['producto']->nombre_producto,
+                                'talla' => $item['talla'] ?? $variante->talla,
+                                'color' => $item['color'] ?? $variante->color,
+                                'sku' => $item['sku'] ?? $variante->sku,
+                                'cantidad' => $cantidad,
+                                'precio_unitario' => $precio,
+                                'subtotal' => round($precio * $cantidad, 2),
+                            ]);
+
+                            $variante->decrement('stock', $cantidad);
+                        }
+
+                        if ($cupon) {
+                            CuponUsado::create([
+                                'id_cupon' => $cupon->id_cupon,
+                                'id_usuario' => $data['id_usuario'],
+                                'id_pedido' => $pedido->id_pedido,
+                                'usado_en' => now(),
+                            ]);
+                        }
+
+                        $carrito = Carrito::where('id_usuario', $data['id_usuario'])
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($carrito) {
+                            $carrito->detalles()
+                                ->whereIn('id_variante', $idsVariantes)
+                                ->delete();
+                        }
+
+                        return $pedido;
+                    });
+
+                    Cache::put("checkout-pagado:{$referencia}", [
                         'id_pedido' => $pedido->id_pedido,
-                        'usado_en' => now(),
+                        'numero_pedido' => $pedido->numero_pedido,
+                        'total_pedido' => (float) $pedido->total_pedido,
+                        'estado_pedido' => $pedido->estado_pedido,
+                        'payment_id' => $paymentId,
+                    ], now()->addDays(4));
+
+                    $reservas->liberarVariantes(
+                        collect($data['items'])
+                            ->pluck('id_variante')
+                            ->all(),
+                        $referencia
+                    );
+
+                    Cache::forget("checkout:{$referencia}");
+
+                    Log::info('Pedido creado correctamente después de confirmar el pago.', [
+                        'pedido_id' => $pedido->id_pedido,
+                        'numero_pedido' => $pedido->numero_pedido,
+                        'payment_id' => $paymentId,
+                        'referencia' => $referencia,
                     ]);
-                }
 
-                $carrito = Carrito::where('id_usuario', $data['id_usuario'])
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($carrito) {
-                    $carrito->detalles()
-                        ->whereIn('id_variante', $idsVariantes)
-                        ->delete();
-                }
-
-                return $pedido;
-            });
-
-            Cache::forget("checkout:{$referencia}");
-
-            Cache::put("checkout-pagado:{$referencia}", [
-                'id_pedido'     => $pedido->id_pedido,
-                'numero_pedido' => $pedido->numero_pedido,
-                'total_pedido'  => (float) $pedido->total_pedido,
-                'estado_pedido' => $pedido->estado_pedido,
-            ], now()->addDay());
-
-            Log::info('Pedido creado correctamente', [
-                'pedido_id' => $pedido->id_pedido,
-                'numero_pedido' => $pedido->numero_pedido,
-                'payment_id' => $paymentId,
-                'referencia' => $referencia,
-            ]);
-
-            return $pedido->load('detalles');
-
+                    return $pedido->load('detalles');
+                });
         } catch (\Throwable $e) {
-            Log::error('Error al crear pedido después del pago', [
+            Log::error('Error al crear pedido después del pago.', [
                 'referencia' => $referencia,
                 'payment_id' => $paymentId,
                 'message' => $e->getMessage(),
@@ -333,11 +526,12 @@ class PagoController extends Controller
     private function marcarComoCompletado(string $referencia, Pedido $pedido): void
     {
         Cache::put("checkout-pagado:{$referencia}", [
-            'id_pedido'     => $pedido->id_pedido,
+            'id_pedido' => $pedido->id_pedido,
             'numero_pedido' => $pedido->numero_pedido,
-            'total_pedido'  => (float) $pedido->total_pedido,
+            'total_pedido' => (float) $pedido->total_pedido,
             'estado_pedido' => $pedido->estado_pedido,
-        ], now()->addDay());
+            'payment_id' => $pedido->payment_id,
+        ], now()->addDays(4));
     }
 
     private function generarNumeroPedido(): string
