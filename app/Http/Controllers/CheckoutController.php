@@ -170,18 +170,19 @@ class CheckoutController extends Controller
         $subtotal = 0;
         $items = [];
         $itemsCheckout = [];
-        $idsVariantes = [];
+        $itemsReserva = [];
 
         foreach ($detallesDisponibles as $detalle) {
             $producto = $detalle->variante->producto;
             $variante = $detalle->variante;
             $precio = $producto->precio_oferta ?? $producto->precio;
+            $cantidad = (int) $detalle->cantidad;
 
-            $subtotal += $precio * $detalle->cantidad;
+            $subtotal += $precio * $cantidad;
 
             $items[] = [
                 'title' => 'Productos',
-                'quantity' => (int) $detalle->cantidad,
+                'quantity' => $cantidad,
                 'unit_price' => (float) $precio,
                 'currency_id' => 'PEN',
             ];
@@ -192,21 +193,24 @@ class CheckoutController extends Controller
                 'talla' => $variante->talla,
                 'color' => $variante->color,
                 'sku' => $variante->sku,
-                'cantidad' => (int) $detalle->cantidad,
+                'cantidad' => $cantidad,
                 'precio_unitario' => (float) $precio,
             ];
 
-            $idsVariantes[] = (int) $variante->id_variante;
+            $itemsReserva[] = [
+                'id_variante' => (int) $variante->id_variante,
+                'cantidad' => $cantidad,
+            ];
         }
 
         $total = $subtotal;
         $referencia = 'CHK-' . Auth::id() . '-' . uniqid();
 
-        if (!$reservas->reservarVariantes($idsVariantes, $referencia, 300)) {
+        if (!$reservas->reservarVariantes($itemsReserva, $referencia, 300)) {
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
-                    'Uno o más productos están reservados o tienen un pago pendiente. Inténtalo nuevamente más tarde.'
+                    'No hay suficiente stock disponible para uno o más productos. Inténtalo nuevamente.'
                 );
         }
 
@@ -223,48 +227,48 @@ class CheckoutController extends Controller
 
         Cache::put("checkout:{$referencia}", $checkoutData, now()->addDays(4));
 
-        MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
-        $client = new PreferenceClient();
-
-        $fechaInicio = now();
-        $fechaFinPreferencia = $fechaInicio->copy()->addMinutes(5);
-        $fechaVencimientoEfectivo = $fechaInicio->copy()->addDays(3);
-
-        $preferenceData = [
-            'items' => $items,
-            'payer' => [
-                'name' => Auth::user()->nombres,
-                'email' => Auth::user()->correo,
-            ],
-            'back_urls' => [
-                'success' => route('pago.exito'),
-                'failure' => route('pago.fallo'),
-                'pending' => route('pago.pendiente'),
-            ],
-            'notification_url' => route('pago.webhook'),
-            'external_reference' => $referencia,
-            'expires' => true,
-            'expiration_date_from' => $fechaInicio->toIso8601String(),
-            'expiration_date_to' => $fechaFinPreferencia->toIso8601String(),
-            'date_of_expiration' => $fechaVencimientoEfectivo->toIso8601String(),
-            'payment_methods' => [
-                'installments' => 1,
-                'default_installments' => 1,
-            ],
-        ];
-
-        if (
-            app()->environment('production') &&
-            str_starts_with(config('app.url'), 'https://')
-        ) {
-            $preferenceData['auto_return'] = 'approved';
-        }
-
         try {
+            MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+            $client = new PreferenceClient();
+
+            $fechaInicio = now();
+            $fechaFinPreferencia = $fechaInicio->copy()->addMinutes(5);
+            $fechaVencimientoEfectivo = $fechaInicio->copy()->addDays(3);
+
+            $preferenceData = [
+                'items' => $items,
+                'payer' => [
+                    'name' => Auth::user()->nombres,
+                    'email' => Auth::user()->correo,
+                ],
+                'back_urls' => [
+                    'success' => route('pago.exito'),
+                    'failure' => route('pago.fallo'),
+                    'pending' => route('pago.pendiente'),
+                ],
+                'notification_url' => route('pago.webhook'),
+                'external_reference' => $referencia,
+                'expires' => true,
+                'expiration_date_from' => $fechaInicio->toIso8601String(),
+                'expiration_date_to' => $fechaFinPreferencia->toIso8601String(),
+                'date_of_expiration' => $fechaVencimientoEfectivo->toIso8601String(),
+                'payment_methods' => [
+                    'installments' => 1,
+                    'default_installments' => 1,
+                ],
+            ];
+
+            if (
+                app()->environment('production') &&
+                str_starts_with(config('app.url'), 'https://')
+            ) {
+                $preferenceData['auto_return'] = 'approved';
+            }
+
             $preference = $client->create($preferenceData);
         } catch (\Throwable $e) {
             Cache::forget("checkout:{$referencia}");
-            $reservas->liberarVariantes($idsVariantes, $referencia);
+            $reservas->liberarVariantes($itemsReserva, $referencia);
 
             report($e);
 

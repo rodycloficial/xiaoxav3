@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ProductoVariante;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -20,6 +21,40 @@ class ReservaStockService
     private function mutex(int $idVariante)
     {
         return Cache::lock("reserva-stock:mutex:{$idVariante}", 20);
+    }
+
+    private function normalizarItems(array $items): array
+    {
+        $normalizados = [];
+
+        foreach ($items as $item) {
+            if (is_array($item)) {
+                $id = (int) ($item['id_variante'] ?? 0);
+                $cantidad = (int) ($item['cantidad'] ?? 0);
+            } else {
+                $id = (int) $item;
+                $cantidad = 1;
+            }
+
+            if ($id <= 0 || $cantidad <= 0) {
+                return [];
+            }
+
+            $normalizados[$id] = ($normalizados[$id] ?? 0) + $cantidad;
+        }
+
+        ksort($normalizados);
+
+        $resultado = [];
+
+        foreach ($normalizados as $id => $cantidad) {
+            $resultado[] = [
+                'id_variante' => (int) $id,
+                'cantidad' => (int) $cantidad,
+            ];
+        }
+
+        return $resultado;
     }
 
     public function estadoPagoReferencia(string $referencia): string
@@ -106,120 +141,163 @@ class ReservaStockService
     }
 
     public function reservarVariantes(
-        array $idsVariantes,
+        array $items,
         string $referencia,
         int $segundos = 300
     ): bool {
-        $idsVariantes = array_values(array_unique(array_map('intval', $idsVariantes)));
-        sort($idsVariantes);
+        $items = $this->normalizarItems($items);
 
-        if (empty($idsVariantes) || trim($referencia) === '') {
+        if (empty($items) || trim($referencia) === '') {
             return false;
         }
 
         $reservadas = [];
 
         try {
-            foreach ($idsVariantes as $idVariante) {
-                if ($idVariante <= 0) {
-                    $this->liberarVariantes($reservadas, $referencia);
-                    return false;
-                }
+            foreach ($items as $item) {
+                $idVariante = $item['id_variante'];
+                $cantidad = $item['cantidad'];
 
                 $reservada = $this->mutex($idVariante)->block(15, function () use (
                     $idVariante,
+                    $cantidad,
                     $referencia,
                     $segundos
                 ) {
                     $clave = $this->clave($idVariante);
-                    $actual = Cache::get($clave);
+                    $datos = Cache::get($clave, []);
+                    $reservas = $datos['reservas'] ?? [];
 
-                    if ($actual && ($actual['referencia'] ?? null) !== $referencia) {
-                        $referenciaAnterior = $actual['referencia'] ?? null;
+                    if (!is_array($reservas)) {
+                        $reservas = [];
+                    }
 
-                        if (!$referenciaAnterior) {
-                            return false;
+                    foreach ($reservas as $ref => $reserva) {
+                        if ($ref === $referencia) {
+                            continue;
                         }
 
-                        $vence = (int) ($actual['reservada_hasta'] ?? 0);
+                        $vence = (int) ($reserva['reservada_hasta'] ?? 0);
 
                         if ($vence > now()->timestamp) {
-                            return false;
+                            continue;
                         }
 
-                        $estado = $this->estadoPagoReferencia($referenciaAnterior);
+                        $estado = $this->estadoPagoReferencia((string) $ref);
 
                         if (in_array($estado, ['active', 'approved'], true)) {
+                            $reservas[$ref]['reservada_hasta'] = now()
+                                ->addSeconds(self::DURACION_PAGO)
+                                ->timestamp;
+
+                            $reservas[$ref]['estado'] = $estado;
+
+                            continue;
+                        }
+
+                        if ($estado === 'unknown') {
                             Cache::put($clave, [
-                                'referencia' => $referenciaAnterior,
-                                'reservada_hasta' => now()
-                                    ->addSeconds(self::DURACION_PAGO)
-                                    ->timestamp,
-                                'estado' => $estado,
+                                'reservas' => $reservas,
                             ], now()->addSeconds(self::DURACION_DATOS));
 
                             return false;
                         }
 
-                        if ($estado === 'unknown') {
-                            return false;
+                        if (in_array($estado, ['final', 'no_payment'], true)) {
+                            unset($reservas[$ref]);
                         }
-
-                        if (!in_array($estado, ['final', 'no_payment'], true)) {
-                            return false;
-                        }
-
-                        Cache::forget($clave);
                     }
 
-                    Cache::put($clave, [
-                        'referencia' => $referencia,
+                    $variante = ProductoVariante::query()
+                        ->where('id_variante', $idVariante)
+                        ->first();
+
+                    if (!$variante) {
+                        return false;
+                    }
+
+                    $stock = max(0, (int) $variante->stock);
+
+                    $cantidadReservada = 0;
+
+                    foreach ($reservas as $ref => $reserva) {
+                        $cantidadReservada += max(
+                            0,
+                            (int) ($reserva['cantidad'] ?? 0)
+                        );
+                    }
+
+                    $cantidadDeEstaReferencia = (int) (
+                        $reservas[$referencia]['cantidad'] ?? 0
+                    );
+
+                    $otrasReservas = $cantidadReservada - $cantidadDeEstaReferencia;
+
+                    if ($otrasReservas + $cantidad > $stock) {
+                        Cache::put($clave, [
+                            'reservas' => $reservas,
+                        ], now()->addSeconds(self::DURACION_DATOS));
+
+                        return false;
+                    }
+
+                    $reservas[$referencia] = [
+                        'cantidad' => $cantidad,
                         'reservada_hasta' => now()->addSeconds($segundos)->timestamp,
                         'estado' => 'reserved',
+                    ];
+
+                    Cache::put($clave, [
+                        'reservas' => $reservas,
                     ], now()->addSeconds(self::DURACION_DATOS));
 
                     return true;
                 });
 
                 if (!$reservada) {
-                    $this->liberarVariantes($reservadas, $referencia);
+                    $this->liberarVariantes(
+                        array_column($reservadas, 'id_variante'),
+                        $referencia
+                    );
+
                     return false;
                 }
 
-                $reservadas[] = $idVariante;
+                $reservadas[] = $item;
             }
 
             return true;
         } catch (LockTimeoutException $e) {
-            $this->liberarVariantes($reservadas, $referencia);
+            $this->liberarVariantes(
+                array_column($reservadas, 'id_variante'),
+                $referencia
+            );
 
             return false;
         } catch (Throwable $e) {
-            $this->liberarVariantes($reservadas, $referencia);
+            $this->liberarVariantes(
+                array_column($reservadas, 'id_variante'),
+                $referencia
+            );
 
             throw $e;
         }
     }
 
     public function extenderVariantes(
-        array $idsVariantes,
+        array $items,
         string $referencia,
         int $segundos
     ): bool {
-        $idsVariantes = array_values(array_unique(array_map('intval', $idsVariantes)));
-        sort($idsVariantes);
+        $items = $this->normalizarItems($items);
 
-        if (empty($idsVariantes) || trim($referencia) === '') {
+        if (empty($items) || trim($referencia) === '') {
             return false;
         }
 
-        $extendidas = [];
-
         try {
-            foreach ($idsVariantes as $idVariante) {
-                if ($idVariante <= 0) {
-                    return false;
-                }
+            foreach ($items as $item) {
+                $idVariante = $item['id_variante'];
 
                 $extendida = $this->mutex($idVariante)->block(15, function () use (
                     $idVariante,
@@ -227,16 +305,21 @@ class ReservaStockService
                     $segundos
                 ) {
                     $clave = $this->clave($idVariante);
-                    $actual = Cache::get($clave);
+                    $datos = Cache::get($clave, []);
+                    $reservas = $datos['reservas'] ?? [];
 
-                    if (($actual['referencia'] ?? null) !== $referencia) {
+                    if (!isset($reservas[$referencia])) {
                         return false;
                     }
 
+                    $reservas[$referencia]['reservada_hasta'] = now()
+                        ->addSeconds($segundos)
+                        ->timestamp;
+
+                    $reservas[$referencia]['estado'] = 'active';
+
                     Cache::put($clave, [
-                        'referencia' => $referencia,
-                        'reservada_hasta' => now()->addSeconds($segundos)->timestamp,
-                        'estado' => 'active',
+                        'reservas' => $reservas,
                     ], now()->addSeconds(self::DURACION_DATOS));
 
                     return true;
@@ -245,11 +328,9 @@ class ReservaStockService
                 if (!$extendida) {
                     return false;
                 }
-
-                $extendidas[] = $idVariante;
             }
 
-            return count($extendidas) === count($idsVariantes);
+            return true;
         } catch (Throwable $e) {
             report($e);
 
@@ -257,15 +338,12 @@ class ReservaStockService
         }
     }
 
-    public function liberarVariantes(array $idsVariantes, string $referencia): void
+    public function liberarVariantes(array $items, string $referencia): void
     {
-        $idsVariantes = array_values(array_unique(array_map('intval', $idsVariantes)));
-        sort($idsVariantes);
+        $items = $this->normalizarItems($items);
 
-        foreach ($idsVariantes as $idVariante) {
-            if ($idVariante <= 0) {
-                continue;
-            }
+        foreach ($items as $item) {
+            $idVariante = $item['id_variante'];
 
             try {
                 $this->mutex($idVariante)->block(15, function () use (
@@ -273,10 +351,21 @@ class ReservaStockService
                     $referencia
                 ) {
                     $clave = $this->clave($idVariante);
-                    $actual = Cache::get($clave);
+                    $datos = Cache::get($clave, []);
+                    $reservas = $datos['reservas'] ?? [];
 
-                    if (($actual['referencia'] ?? null) === $referencia) {
+                    if (!is_array($reservas)) {
+                        return;
+                    }
+
+                    unset($reservas[$referencia]);
+
+                    if (empty($reservas)) {
                         Cache::forget($clave);
+                    } else {
+                        Cache::put($clave, [
+                            'reservas' => $reservas,
+                        ], now()->addSeconds(self::DURACION_DATOS));
                     }
                 });
             } catch (Throwable $e) {

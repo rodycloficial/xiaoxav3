@@ -138,11 +138,16 @@ class PagoController extends Controller
                 return response()->json(['status' => 'payment_data_mismatch'], 400);
             }
 
-            $idsVariantes = collect($data['items'] ?? [])
-                ->pluck('id_variante')
-                ->map(fn ($id) => (int) $id)
-                ->filter(fn ($id) => $id > 0)
-                ->unique()
+            $itemsReserva = collect($data['items'] ?? [])
+                ->map(function ($item) {
+                    return [
+                        'id_variante' => (int) ($item['id_variante'] ?? 0),
+                        'cantidad' => (int) ($item['cantidad'] ?? 0),
+                    ];
+                })
+                ->filter(function ($item) {
+                    return $item['id_variante'] > 0 && $item['cantidad'] > 0;
+                })
                 ->values()
                 ->all();
 
@@ -170,19 +175,19 @@ class PagoController extends Controller
                 ['pending', 'in_process', 'authorized'],
                 true
             )) {
-                if (!$idsVariantes) {
+                if (!$itemsReserva) {
                     return response()->json(['status' => 'checkout_data_missing'], 500);
                 }
 
                 $reservada = $reservas->extenderVariantes(
-                    $idsVariantes,
+                    $itemsReserva,
                     $referencia,
                     259200
                 );
 
                 if (!$reservada) {
                     $reservada = $reservas->reservarVariantes(
-                        $idsVariantes,
+                        $itemsReserva,
                         $referencia,
                         259200
                     );
@@ -193,7 +198,7 @@ class PagoController extends Controller
                         'payment_id' => $payment->id,
                         'status' => $payment->status,
                         'external_reference' => $referencia,
-                        'variantes' => $idsVariantes,
+                        'items' => $itemsReserva,
                     ]);
 
                     return response()->json(['status' => 'reservation_conflict'], 500);
@@ -203,7 +208,7 @@ class PagoController extends Controller
                     'payment_id' => $payment->id,
                     'status' => $payment->status,
                     'external_reference' => $referencia,
-                    'variantes' => $idsVariantes,
+                    'items' => $itemsReserva,
                 ]);
 
                 return response()->json(['status' => 'ok'], 200);
@@ -239,8 +244,8 @@ class PagoController extends Controller
                     ], 500);
                 }
 
-                if ($idsVariantes) {
-                    $reservas->liberarVariantes($idsVariantes, $referencia);
+                if ($itemsReserva) {
+                    $reservas->liberarVariantes($itemsReserva, $referencia);
                 }
 
                 Cache::forget("checkout:{$referencia}");
@@ -326,9 +331,7 @@ class PagoController extends Controller
                         $data = Cache::get("checkout:{$referencia}");
 
                         $reservas->liberarVariantes(
-                            collect($data['items'] ?? [])
-                                ->pluck('id_variante')
-                                ->all(),
+                            $data['items'] ?? [],
                             $referencia
                         );
 
@@ -493,9 +496,7 @@ class PagoController extends Controller
                     ], now()->addDays(4));
 
                     $reservas->liberarVariantes(
-                        collect($data['items'])
-                            ->pluck('id_variante')
-                            ->all(),
+                        $data['items'],
                         $referencia
                     );
 
