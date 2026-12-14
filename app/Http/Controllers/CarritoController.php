@@ -68,7 +68,7 @@ class CarritoController extends Controller
         if ($idVariante <= 0) {
             return redirect()->back()->with(
                 'error',
-                'Producto no disponible temporalmente'
+                'Producto no disponible'
             );
         }
 
@@ -85,7 +85,7 @@ class CarritoController extends Controller
         ) {
             return redirect()->back()->with(
                 'error',
-                'Producto no disponible temporalmente'
+                'Producto no disponible'
             );
         }
 
@@ -101,7 +101,7 @@ class CarritoController extends Controller
         if ($stockDisponible <= 0) {
             return redirect()->back()->with(
                 'error',
-                'Producto no disponible temporalmente'
+                'Producto no disponible'
             );
         }
 
@@ -128,7 +128,7 @@ class CarritoController extends Controller
         if ($cantidadDisponibleParaAgregar <= 0) {
             return redirect()->back()->with(
                 'error',
-                'Producto no disponible temporalmente'
+                'Producto no disponible'
             );
         }
 

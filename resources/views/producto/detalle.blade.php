@@ -234,6 +234,30 @@
     </div>
 </main>
 
+@if(session('error'))
+    <div id="toast-servidor"
+         role="alert"
+         aria-live="assertive"
+         class="fixed bottom-6 left-1/2 z-[9999] w-[calc(100%-32px)] max-w-md -translate-x-1/2 translate-y-4 opacity-0 pointer-events-none transition-all duration-300">
+
+        <div class="flex items-center justify-between gap-4 rounded-xl bg-gray-900 px-5 py-4 text-white shadow-xl">
+
+            <p class="flex-1 text-left text-sm font-medium leading-relaxed">
+                {{ session('error') }}
+            </p>
+
+            <button type="button"
+                    onclick="document.getElementById('toast-servidor')?.remove()"
+                    aria-label="Cerrar mensaje"
+                    class="shrink-0 flex items-center justify-center text-white/80 hover:text-white transition-colors">
+                <x-heroicon-o-x-mark class="w-5 h-5" />
+            </button>
+
+        </div>
+
+    </div>
+@endif
+
 @endsection
 
 @push('styles')
@@ -363,7 +387,6 @@
     const isAuth = {{ Auth::check() ? 'true' : 'false' }};
     const variantesConImagenes = @json($variantesConImagenes);
     const todasLasImagenesJs = @json($todasLasImagenes);
-    const errorServidor = @json(session('error'));
 
     let colorSeleccionado = "";
     let tallaSeleccionada = "";
@@ -666,6 +689,26 @@
         toast.classList.add('opacity-100');
     }
 
+    function mostrarToastServidor() {
+        const toast = document.getElementById('toast-servidor');
+
+        if (!toast) return;
+
+        requestAnimationFrame(() => {
+            toast.classList.remove('translate-y-4', 'opacity-0');
+            toast.classList.add('translate-y-0', 'opacity-100');
+        });
+
+        setTimeout(() => {
+            toast.classList.remove('translate-y-0', 'opacity-100');
+            toast.classList.add('translate-y-4', 'opacity-0');
+
+            setTimeout(() => {
+                toast.remove();
+            }, 300);
+        }, 3500);
+    }
+
     document.getElementById('form-carrito')?.addEventListener('submit', function(e) {
         const talla = document.getElementById('input-talla').value;
         const varianteId = document.getElementById('input-variante').value;
@@ -697,9 +740,7 @@
             });
         }
 
-        if (errorServidor) {
-            mostrarToast(errorServidor);
-        }
+        mostrarToastServidor();
     });
 </script>
 @endpush
