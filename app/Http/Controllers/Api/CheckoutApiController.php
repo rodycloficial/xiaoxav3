@@ -274,7 +274,7 @@ class CheckoutApiController extends Controller
             Cache::put(
                 "checkout:{$referencia}",
                 $checkoutData,
-                now()->addHours(2)
+                now()->addDays(4)
             );
 
             $token = config('services.mercadopago.access_token')
@@ -316,11 +316,6 @@ class CheckoutApiController extends Controller
             );
 
             Cache::forget("checkout:{$referencia}");
-
-            \Illuminate\Support\Facades\Log::error('Error al crear la preferencia de Mercado Pago.', [
-                'referencia' => $referencia,
-                'message' => $e->getMessage(),
-            ]);
 
             return response()->json([
                 'success' => false,
