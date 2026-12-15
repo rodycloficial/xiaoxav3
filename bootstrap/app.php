@@ -20,10 +20,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => \App\Http\Middleware\CheckRole::class,
         ]);
 
-        // Excluir CSRF en login y register
         $middleware->validateCsrfTokens(except: [
             'register',
             'login',
+            'pago/webhook',
         ]);
 
         // 🆕 NoCacheHeaders en todas las rutas web
