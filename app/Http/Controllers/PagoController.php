@@ -13,6 +13,7 @@ use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use MercadoPago\MercadoPagoConfig;
 use MercadoPago\Client\Payment\PaymentClient;
@@ -25,7 +26,10 @@ class PagoController extends Controller
 
         if ($request->filled('payment_id') && $request->filled('external_reference')) {
             try {
-                MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+                $token = config('services.mercadopago.access_token')
+                    ?: env('MP_ACCESS_TOKEN');
+
+                MercadoPagoConfig::setAccessToken($token);
 
                 $client = new PaymentClient();
                 $payment = $client->get($request->payment_id);
@@ -84,6 +88,142 @@ class PagoController extends Controller
         return view('pagos.pendiente');
     }
 
+    /**
+     * Busca en Mercado Pago un pago aprobado asociado a la referencia.
+     * Se utiliza como respaldo cuando el webhook todavía no ha procesado
+     * la notificación.
+     */
+    public function verificarYProcesarPagoAprobado(
+        string $referencia,
+        ReservaStockService $reservas
+    ): ?array {
+        if (!str_starts_with($referencia, 'CHK-')) {
+            return null;
+        }
+
+        $checkout = Cache::get("checkout:{$referencia}");
+
+        if (
+            !$checkout ||
+            empty($checkout['items']) ||
+            !is_array($checkout['items'])
+        ) {
+            return null;
+        }
+
+        $token = config('services.mercadopago.access_token')
+            ?: env('MP_ACCESS_TOKEN');
+
+        if (!$token) {
+            Log::error('No se pudo verificar el pago porque falta el token de Mercado Pago.', [
+                'external_reference' => $referencia,
+            ]);
+
+            return null;
+        }
+
+        try {
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(10)
+                ->get('https://api.mercadopago.com/v1/payments/search', [
+                    'sort' => 'date_created',
+                    'criteria' => 'desc',
+                    'external_reference' => $referencia,
+                    'range' => 'date_created',
+                    'begin_date' => 'NOW-4DAYS',
+                    'end_date' => 'NOW',
+                    'limit' => 20,
+                    'offset' => 0,
+                ]);
+
+            if (!$response->successful()) {
+                Log::warning('No se pudo consultar el pago en Mercado Pago desde el estado del checkout.', [
+                    'external_reference' => $referencia,
+                    'http_status' => $response->status(),
+                    'response' => $response->body(),
+                ]);
+
+                return null;
+            }
+
+            $pagos = $response->json('results');
+
+            if (!is_array($pagos) || empty($pagos)) {
+                return null;
+            }
+
+            MercadoPagoConfig::setAccessToken($token);
+
+            $client = new PaymentClient();
+
+            foreach ($pagos as $pagoEncontrado) {
+                if (
+                    !is_array($pagoEncontrado) ||
+                    ($pagoEncontrado['status'] ?? null) !== 'approved' ||
+                    empty($pagoEncontrado['id'])
+                ) {
+                    continue;
+                }
+
+                $payment = $client->get($pagoEncontrado['id']);
+
+                if (
+                    $payment->status !== 'approved' ||
+                    (string) $payment->external_reference !== $referencia
+                ) {
+                    continue;
+                }
+
+                if (!$this->pagoCoincideConCheckout($payment, $checkout)) {
+                    Log::error('El pago aprobado encontrado durante la consulta de estado no coincide con el checkout.', [
+                        'payment_id' => $payment->id,
+                        'external_reference' => $referencia,
+                        'transaction_amount' => $payment->transaction_amount ?? null,
+                        'currency_id' => $payment->currency_id ?? null,
+                        'checkout_total' => $checkout['total'] ?? null,
+                    ]);
+
+                    continue;
+                }
+
+                $pedido = $this->crearPedidoSiNoExiste(
+                    $referencia,
+                    (string) $payment->id,
+                    $reservas
+                );
+
+                if (!$pedido) {
+                    Log::error('Se encontró un pago aprobado al consultar el estado, pero no se pudo crear el pedido.', [
+                        'payment_id' => $payment->id,
+                        'external_reference' => $referencia,
+                    ]);
+
+                    return null;
+                }
+
+                return [
+                    'id_pedido' => $pedido->id_pedido,
+                    'numero_pedido' => $pedido->numero_pedido,
+                    'total_pedido' => (float) $pedido->total_pedido,
+                    'estado_pedido' => $pedido->estado_pedido,
+                    'payment_id' => (string) $payment->id,
+                ];
+            }
+
+            return null;
+        } catch (\Throwable $e) {
+            Log::error('Error buscando un pago aprobado desde el estado del checkout.', [
+                'external_reference' => $referencia,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return null;
+        }
+    }
+
     public function webhook(Request $request, ReservaStockService $reservas)
     {
         $paymentId = $request->input('data.id') ?? $request->input('id');
@@ -93,7 +233,10 @@ class PagoController extends Controller
         }
 
         try {
-            MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+            $token = config('services.mercadopago.access_token')
+                ?: env('MP_ACCESS_TOKEN');
+
+            MercadoPagoConfig::setAccessToken($token);
 
             $client = new PaymentClient();
             $payment = $client->get($paymentId);

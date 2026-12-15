@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\PagoController;
 use App\Models\Carrito;
 use App\Models\Cupon;
 use App\Models\Departamento;
@@ -276,7 +277,14 @@ class CheckoutApiController extends Controller
                 now()->addHours(2)
             );
 
-            MercadoPagoConfig::setAccessToken(env('MP_ACCESS_TOKEN'));
+            $token = config('services.mercadopago.access_token')
+                ?: env('MP_ACCESS_TOKEN');
+
+            if (!$token) {
+                throw new \RuntimeException('No está configurado el token de Mercado Pago.');
+            }
+
+            MercadoPagoConfig::setAccessToken($token);
 
             $client = new PreferenceClient();
 
@@ -308,6 +316,11 @@ class CheckoutApiController extends Controller
             );
 
             Cache::forget("checkout:{$referencia}");
+
+            \Illuminate\Support\Facades\Log::error('Error al crear la preferencia de Mercado Pago.', [
+                'referencia' => $referencia,
+                'message' => $e->getMessage(),
+            ]);
 
             return response()->json([
                 'success' => false,
@@ -354,15 +367,36 @@ class CheckoutApiController extends Controller
         $pendiente = Cache::get("checkout:{$referencia}");
 
         if ($pendiente) {
+            app(PagoController::class)->verificarYProcesarPagoAprobado(
+                $referencia,
+                $this->reservaStockService
+            );
+
+            $completado = Cache::get("checkout-pagado:{$referencia}");
+
+            if ($completado) {
+                return response()->json([
+                    'success' => true,
+                    'data' => array_merge(
+                        ['estado' => 'completado'],
+                        $completado
+                    ),
+                ]);
+            }
+
             return response()->json([
                 'success' => true,
-                'data' => ['estado' => 'pendiente'],
+                'data' => [
+                    'estado' => 'pendiente',
+                ],
             ]);
         }
 
         return response()->json([
             'success' => true,
-            'data' => ['estado' => 'no_encontrado'],
+            'data' => [
+                'estado' => 'no_encontrado',
+            ],
         ]);
     }
 }
