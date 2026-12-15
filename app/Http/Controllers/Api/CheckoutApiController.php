@@ -151,10 +151,7 @@ class CheckoutApiController extends Controller
                 $cantidad <= 0 ||
                 (int) $variante->stock < $cantidad
             ) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Hay un producto que ya no está disponible',
-                ], 409);
+                continue;
             }
 
             $precio = round(
