@@ -88,11 +88,6 @@ class PagoController extends Controller
         return view('pagos.pendiente');
     }
 
-    /**
-     * Busca en Mercado Pago un pago aprobado asociado a la referencia.
-     * Se utiliza como respaldo cuando el webhook todavía no ha procesado
-     * la notificación.
-     */
     public function verificarYProcesarPagoAprobado(
         string $referencia,
         ReservaStockService $reservas
@@ -232,16 +227,55 @@ class PagoController extends Controller
             return response()->json(['status' => 'ignored'], 200);
         }
 
+        $token = config('services.mercadopago.access_token')
+            ?: env('MP_ACCESS_TOKEN');
+
+        if (!$token) {
+            Log::error('No se pudo procesar la notificación de Mercado Pago porque falta el token.');
+
+            return response()->json(['status' => 'configuration_error'], 500);
+        }
+
         try {
-            $token = config('services.mercadopago.access_token')
-                ?: env('MP_ACCESS_TOKEN');
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(15)
+                ->get('https://api.mercadopago.com/v1/payments/' . urlencode((string) $paymentId));
 
-            MercadoPagoConfig::setAccessToken($token);
+            if ($response->status() === 404 || $response->status() === 400) {
+                Log::warning('Se recibió una notificación de Mercado Pago con un identificador de pago que no pudo recuperarse.', [
+                    'payment_id' => $paymentId,
+                    'http_status' => $response->status(),
+                    'response' => $response->json(),
+                ]);
 
-            $client = new PaymentClient();
-            $payment = $client->get($paymentId);
+                return response()->json(['status' => 'payment_not_found'], 200);
+            }
 
-            $referencia = $payment->external_reference;
+            if (!$response->successful()) {
+                Log::error('Mercado Pago no pudo responder la consulta del pago recibido por webhook.', [
+                    'payment_id' => $paymentId,
+                    'http_status' => $response->status(),
+                    'response' => $response->body(),
+                ]);
+
+                return response()->json(['status' => 'payment_api_error'], 500);
+            }
+
+            $paymentData = $response->json();
+
+            if (!is_array($paymentData) || empty($paymentData['id'])) {
+                Log::error('Mercado Pago devolvió una respuesta de pago inválida.', [
+                    'payment_id' => $paymentId,
+                    'response' => $response->body(),
+                ]);
+
+                return response()->json(['status' => 'invalid_payment_response'], 500);
+            }
+
+            $payment = json_decode(json_encode($paymentData));
+
+            $referencia = $payment->external_reference ?? null;
 
             if (!$referencia) {
                 return response()->json(['status' => 'ignored'], 200);
@@ -259,7 +293,7 @@ class PagoController extends Controller
                 Log::warning('No se encontraron datos del checkout para la notificación de Mercado Pago.', [
                     'payment_id' => $payment->id,
                     'external_reference' => $referencia,
-                    'status' => $payment->status,
+                    'status' => $payment->status ?? null,
                 ]);
 
                 return response()->json(['status' => 'checkout_data_missing'], 500);
