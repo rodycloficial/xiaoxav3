@@ -218,6 +218,15 @@ class CheckoutApiController extends Controller
                 'message' => 'No tienes productos disponibles para comprar.',
             ], 422);
         }
+        $cantidadTotalProductos = array_sum(
+            array_column($items, 'quantity')
+        );
+
+        foreach ($items as &$item) {
+            $item['title'] = 'Productos (' . $cantidadTotalProductos . ')';
+        }
+
+        unset($item);
 
         $subtotal = round($subtotal, 2);
 
