@@ -20,6 +20,9 @@ class CheckoutApiController extends Controller
 {
     private ReservaStockService $reservaStockService;
 
+    private const MENSAJE_DISPONIBILIDAD =
+        'Hay un producto en tu bolsa que ya no está disponible';
+
     public function __construct(ReservaStockService $reservaStockService)
     {
         $this->reservaStockService = $reservaStockService;
@@ -88,6 +91,9 @@ class CheckoutApiController extends Controller
                 'exists:distrito,id_distrito',
             ],
             'codigo_cupon' => 'nullable|string|max:50',
+            'variantes_checkout' => 'required|array|min:1',
+            'variantes_checkout.*.id_variante' => 'required|integer|distinct',
+            'variantes_checkout.*.cantidad' => 'required|integer|min:1',
         ]);
 
         $usuario = Auth::user();
@@ -135,24 +141,44 @@ class CheckoutApiController extends Controller
             ], 422);
         }
 
+        $detallesPorVariante = $carrito->detalles->keyBy(
+            fn ($detalle) => (int) $detalle->id_variante
+        );
+
         $subtotal = 0;
         $items = [];
         $itemsHistoricos = [];
         $itemsReserva = [];
 
-        foreach ($carrito->detalles as $detalle) {
+        foreach ($request->variantes_checkout as $varianteCheckout) {
+            $idVariante = (int) $varianteCheckout['id_variante'];
+            $cantidadEsperada = (int) $varianteCheckout['cantidad'];
+
+            $detalle = $detallesPorVariante->get($idVariante);
+
+            if (!$detalle) {
+                return response()->json([
+                    'success' => false,
+                    'message' => self::MENSAJE_DISPONIBILIDAD,
+                ], 409);
+            }
+
             $variante = $detalle->variante;
             $producto = $variante?->producto;
-            $cantidad = (int) $detalle->cantidad;
+            $cantidadActual = (int) $detalle->cantidad;
 
             if (
                 !$variante ||
                 !$producto ||
                 !$producto->estado_producto ||
-                $cantidad <= 0 ||
-                (int) $variante->stock < $cantidad
+                $cantidadActual !== $cantidadEsperada ||
+                $cantidadActual <= 0 ||
+                (int) $variante->stock < $cantidadEsperada
             ) {
-                continue;
+                return response()->json([
+                    'success' => false,
+                    'message' => self::MENSAJE_DISPONIBILIDAD,
+                ], 409);
             }
 
             $precio = round(
@@ -160,11 +186,11 @@ class CheckoutApiController extends Controller
                 2
             );
 
-            $subtotal += $precio * $cantidad;
+            $subtotal += $precio * $cantidadActual;
 
             $items[] = [
                 'title' => 'Productos',
-                'quantity' => $cantidad,
+                'quantity' => $cantidadActual,
                 'unit_price' => $precio,
                 'currency_id' => 'PEN',
             ];
@@ -175,13 +201,13 @@ class CheckoutApiController extends Controller
                 'talla' => $variante->talla,
                 'color' => $variante->color,
                 'sku' => $variante->sku,
-                'cantidad' => $cantidad,
+                'cantidad' => $cantidadActual,
                 'precio_unitario' => $precio,
             ];
 
             $itemsReserva[] = [
-                'id_variante' => (int) $variante->id_variante,
-                'cantidad' => $cantidad,
+                'id_variante' => $idVariante,
+                'cantidad' => $cantidadEsperada,
             ];
         }
 
@@ -266,7 +292,7 @@ class CheckoutApiController extends Controller
         if (!$reservaExitosa) {
             return response()->json([
                 'success' => false,
-                'message' => 'Hay un producto que ya no está disponible',
+                'message' => self::MENSAJE_DISPONIBILIDAD,
             ], 409);
         }
 
@@ -281,7 +307,9 @@ class CheckoutApiController extends Controller
                 ?: env('MP_ACCESS_TOKEN');
 
             if (!$token) {
-                throw new \RuntimeException('No está configurado el token de Mercado Pago.');
+                throw new \RuntimeException(
+                    'No está configurado el token de Mercado Pago.'
+                );
             }
 
             MercadoPagoConfig::setAccessToken($token);
