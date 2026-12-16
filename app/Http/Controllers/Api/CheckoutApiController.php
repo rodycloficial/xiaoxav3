@@ -363,7 +363,7 @@ class CheckoutApiController extends Controller
             ],
         ]);
     }
-
+    
     public function estadoPago(string $referencia)
     {
         $usuario = Auth::user();
@@ -387,38 +387,59 @@ class CheckoutApiController extends Controller
             ]);
         }
 
-        $pendiente = Cache::get("checkout:{$referencia}");
-
-        if ($pendiente) {
-            app(PagoController::class)->verificarYProcesarPagoAprobado(
-                $referencia,
-                $this->reservaStockService
-            );
-
-            $completado = Cache::get("checkout-pagado:{$referencia}");
-
-            if ($completado) {
-                return response()->json([
-                    'success' => true,
-                    'data' => array_merge(
-                        ['estado' => 'completado'],
-                        $completado
-                    ),
-                ]);
-            }
-
+        if (Cache::get("checkout-finalizado:{$referencia}")) {
             return response()->json([
                 'success' => true,
                 'data' => [
-                    'estado' => 'pendiente',
+                    'estado' => 'finalizado',
                 ],
             ]);
         }
 
+        $checkout = Cache::get("checkout:{$referencia}");
+
+        if (!$checkout) {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'estado' => 'no_encontrado',
+                ],
+            ]);
+        }
+
+        $pagoController = app(PagoController::class);
+
+        $pagoController->verificarYProcesarPagoAprobado(
+            $referencia,
+            $this->reservaStockService
+        );
+
+        $completado = Cache::get("checkout-pagado:{$referencia}");
+
+        if ($completado) {
+            return response()->json([
+                'success' => true,
+                'data' => array_merge(
+                    ['estado' => 'completado'],
+                    $completado
+                ),
+            ]);
+        }
+
+        $estadoMercadoPago = $pagoController
+            ->consultarEstadoPagosReferencia($referencia);
+
+        $estado = match ($estadoMercadoPago) {
+            'pendiente' => 'pendiente',
+            'sin_pago' => 'sin_pago',
+            'finalizado' => 'finalizado',
+            default => 'verificando',
+        };
+
         return response()->json([
             'success' => true,
             'data' => [
-                'estado' => 'no_encontrado',
+                'estado' => $estado,
             ],
         ]);
     }

@@ -219,6 +219,119 @@ class PagoController extends Controller
         }
     }
 
+    public function consultarEstadoPagosReferencia(string $referencia): string
+    {
+        $checkout = Cache::get("checkout:{$referencia}");
+
+        if (
+            !$checkout ||
+            empty($checkout['items']) ||
+            !is_array($checkout['items'])
+        ) {
+            return 'unknown';
+        }
+
+        $token = config('services.mercadopago.access_token')
+            ?: env('MP_ACCESS_TOKEN');
+
+        if (!$token) {
+            return 'unknown';
+        }
+
+        try {
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(10)
+                ->get('https://api.mercadopago.com/v1/payments/search', [
+                    'sort' => 'date_created',
+                    'criteria' => 'desc',
+                    'external_reference' => $referencia,
+                    'range' => 'date_created',
+                    'begin_date' => 'NOW-4DAYS',
+                    'end_date' => 'NOW',
+                    'limit' => 50,
+                    'offset' => 0,
+                ]);
+
+            if (!$response->successful()) {
+                Log::warning('No se pudo consultar el estado de los intentos de pago.', [
+                    'external_reference' => $referencia,
+                    'http_status' => $response->status(),
+                ]);
+
+                return 'unknown';
+            }
+
+            $pagos = $response->json('results');
+
+            if (!is_array($pagos)) {
+                return 'unknown';
+            }
+
+            if (empty($pagos)) {
+                return 'sin_pago';
+            }
+
+            $hayPendiente = false;
+            $hayFinalizado = false;
+
+            foreach ($pagos as $pago) {
+                if (!is_array($pago)) {
+                    return 'unknown';
+                }
+
+                if (
+                    (string) ($pago['external_reference'] ?? '') !== $referencia
+                ) {
+                    continue;
+                }
+
+                $estado = $pago['status'] ?? null;
+
+                if ($estado === 'approved') {
+                    return 'approved';
+                }
+
+                if (in_array($estado, [
+                    'pending',
+                    'in_process',
+                    'authorized',
+                ], true)) {
+                    $hayPendiente = true;
+                    continue;
+                }
+
+                if (in_array($estado, [
+                    'rejected',
+                    'cancelled',
+                    'expired',
+                ], true)) {
+                    $hayFinalizado = true;
+                    continue;
+                }
+
+                return 'unknown';
+            }
+
+            if ($hayPendiente) {
+                return 'pendiente';
+            }
+
+            if ($hayFinalizado) {
+                return 'finalizado';
+            }
+
+            return 'sin_pago';
+        } catch (\Throwable $e) {
+            Log::warning('Error consultando los intentos de pago en Mercado Pago.', [
+                'external_reference' => $referencia,
+                'message' => $e->getMessage(),
+            ]);
+
+            return 'unknown';
+        }
+    }
+
     public function webhook(Request $request, ReservaStockService $reservas)
     {
         $paymentId = $request->input('data.id') ?? $request->input('id');
@@ -424,6 +537,12 @@ class PagoController extends Controller
                 if ($itemsReserva) {
                     $reservas->liberarVariantes($itemsReserva, $referencia);
                 }
+
+                Cache::put(
+                    "checkout-finalizado:{$referencia}",
+                    true,
+                    now()->addDays(4)
+                );
 
                 Cache::forget("checkout:{$referencia}");
 
