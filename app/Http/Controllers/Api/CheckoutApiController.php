@@ -352,9 +352,9 @@ class CheckoutApiController extends Controller
             ];
 
             $preference = $client->create($preferenceData);
-            dd([
+            \Illuminate\Support\Facades\Log::info('Mercado Pago - Productos del checkout', [
                 'items_enviados' => $preferenceData['items'],
-                'items_recibidos' => $preference->items,
+                'items_recibidos' => $preference->items ?? [],
             ]);
 
             $checkoutData['preference_id'] = (string) $preference->id;
