@@ -352,6 +352,10 @@ class CheckoutApiController extends Controller
             ];
 
             $preference = $client->create($preferenceData);
+            dd([
+                'items_enviados' => $preferenceData['items'],
+                'items_recibidos' => $preference->items,
+            ]);
 
             $checkoutData['preference_id'] = (string) $preference->id;
             $checkoutData['expires_at'] = $finVigencia->timestamp;
