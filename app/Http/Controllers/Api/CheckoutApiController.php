@@ -13,6 +13,7 @@ use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use MercadoPago\MercadoPagoConfig;
 use MercadoPago\Client\Preference\PreferenceClient;
 
@@ -316,6 +317,9 @@ class CheckoutApiController extends Controller
 
             $client = new PreferenceClient();
 
+            $inicioVigencia = now();
+            $finVigencia = $inicioVigencia->copy()->addSeconds(300);
+
             $preferenceData = [
                 'items' => $items,
                 'payer' => [
@@ -329,6 +333,9 @@ class CheckoutApiController extends Controller
                 ],
                 'notification_url' => route('pago.webhook'),
                 'external_reference' => $referencia,
+                'expires' => true,
+                'expiration_date_from' => $inicioVigencia->format('Y-m-d\TH:i:sP'),
+                'expiration_date_to' => $finVigencia->format('Y-m-d\TH:i:sP'),
                 'payment_methods' => [
                     'installments' => 1,
                     'default_installments' => 1,
@@ -337,6 +344,14 @@ class CheckoutApiController extends Controller
 
             $preference = $client->create($preferenceData);
 
+            $checkoutData['preference_id'] = (string) $preference->id;
+            $checkoutData['expires_at'] = $finVigencia->timestamp;
+
+            Cache::put(
+                "checkout:{$referencia}",
+                $checkoutData,
+                now()->addDays(4)
+            );
         } catch (\Throwable $e) {
             $this->reservaStockService->liberarVariantes(
                 $itemsReserva,
@@ -344,6 +359,8 @@ class CheckoutApiController extends Controller
             );
 
             Cache::forget("checkout:{$referencia}");
+
+            report($e);
 
             return response()->json([
                 'success' => false,
@@ -363,8 +380,8 @@ class CheckoutApiController extends Controller
             ],
         ]);
     }
-    
-    public function estadoPago(string $referencia)
+
+    public function estadoPago(Request $request, string $referencia)
     {
         $usuario = Auth::user();
 
@@ -426,6 +443,117 @@ class CheckoutApiController extends Controller
             ]);
         }
 
+        if ($request->boolean('cancelar')) {
+            try {
+                $resultado = Cache::lock(
+                    "checkout-procesar:{$referencia}",
+                    120
+                )->block(15, function () use ($referencia, $pagoController) {
+                    $completado = Cache::get("checkout-pagado:{$referencia}");
+
+                    if ($completado) {
+                        return [
+                            'estado' => 'completado',
+                            'pedido' => $completado,
+                        ];
+                    }
+
+                    if (Cache::get("checkout-finalizado:{$referencia}")) {
+                        return [
+                            'estado' => 'finalizado',
+                        ];
+                    }
+
+                    $checkout = Cache::get("checkout:{$referencia}");
+
+                    if (!$checkout) {
+                        return [
+                            'estado' => 'no_encontrado',
+                        ];
+                    }
+
+                    $estadoMercadoPago = $pagoController
+                        ->consultarEstadoPagosReferencia($referencia);
+
+                    if (in_array(
+                        $estadoMercadoPago,
+                        ['sin_pago', 'finalizado'],
+                        true
+                    )) {
+                        if (!$this->invalidarPreferenciaMercadoPago($checkout)) {
+                            return [
+                                'estado' => 'verificando',
+                            ];
+                        }
+
+                        $itemsReserva = collect($checkout['items'] ?? [])
+                            ->map(function ($item) {
+                                return [
+                                    'id_variante' => (int) ($item['id_variante'] ?? 0),
+                                    'cantidad' => (int) ($item['cantidad'] ?? 0),
+                                ];
+                            })
+                            ->filter(function ($item) {
+                                return $item['id_variante'] > 0
+                                    && $item['cantidad'] > 0;
+                            })
+                            ->values()
+                            ->all();
+
+                        $this->reservaStockService->liberarVariantes(
+                            $itemsReserva,
+                            $referencia
+                        );
+
+                        Cache::put(
+                            "checkout-finalizado:{$referencia}",
+                            true,
+                            now()->addDays(4)
+                        );
+
+                        Cache::forget("checkout:{$referencia}");
+
+                        return [
+                            'estado' => 'finalizado',
+                        ];
+                    }
+
+                    return [
+                        'estado' => match ($estadoMercadoPago) {
+                            'pendiente' => 'pendiente',
+                            default => 'verificando',
+                        },
+                    ];
+                });
+
+                if ($resultado['estado'] === 'completado') {
+                    return response()->json([
+                        'success' => true,
+                        'data' => array_merge(
+                            ['estado' => 'completado'],
+                            $resultado['pedido']
+                        ),
+                    ]);
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'data' => [
+                        'estado' => $resultado['estado'],
+                    ],
+                ]);
+            } catch (\Throwable $e) {
+                report($e);
+
+                return response()->json([
+                    'success' => true,
+                    'data' => [
+                        'estado' => 'verificando',
+                    ],
+                ]);
+            }
+        }
+
         $estadoMercadoPago = $pagoController
             ->consultarEstadoPagosReferencia($referencia);
 
@@ -442,5 +570,55 @@ class CheckoutApiController extends Controller
                 'estado' => $estado,
             ],
         ]);
+    }
+
+    private function invalidarPreferenciaMercadoPago(array $checkout): bool
+    {
+        $preferenceId = $checkout['preference_id'] ?? null;
+        $expiresAt = (int) ($checkout['expires_at'] ?? 0);
+
+        if (!$preferenceId) {
+            return false;
+        }
+
+        if ($expiresAt > 0 && $expiresAt <= now()->timestamp) {
+            return true;
+        }
+
+        $token = config('services.mercadopago.access_token')
+            ?: env('MP_ACCESS_TOKEN');
+
+        if (!$token) {
+            return false;
+        }
+
+        try {
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(10)
+                ->put(
+                    'https://api.mercadopago.com/checkout/preferences/' .
+                    urlencode((string) $preferenceId),
+                    [
+                        'expires' => true,
+                        'expiration_date_to' => now()->format('Y-m-d\TH:i:sP'),
+                    ]
+                );
+
+            if (!$response->successful()) {
+                report(new \RuntimeException(
+                    'No se pudo invalidar la preferencia de Mercado Pago. HTTP ' .
+                    $response->status() . ': ' . $response->body()
+                ));
+
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            report($e);
+
+            return false;
+        }
     }
 }
