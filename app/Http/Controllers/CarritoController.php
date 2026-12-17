@@ -231,15 +231,14 @@ class CarritoController extends Controller
             return $a['disponible'] ? -1 : 1;
         });
 
-        $idsDisponibles = collect($items)
-            ->filter(fn ($item) => $item['disponible'])
+        $idsVariantesCarrito = collect($items)
             ->keys()
             ->map(fn ($id) => (int) $id)
             ->values()
             ->all();
 
         $snapshotDisponibles = Crypt::encryptString(
-            json_encode($idsDisponibles)
+            json_encode($idsVariantesCarrito)
         );
 
         return view('carrito.index', compact(

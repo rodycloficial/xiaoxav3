@@ -218,12 +218,8 @@ class CheckoutApiController extends Controller
                 'message' => 'No tienes productos disponibles para comprar.',
             ], 422);
         }
-        $cantidadTotalProductos = array_sum(
-            array_column($items, 'quantity')
-        );
-
         foreach ($items as &$item) {
-            $item['title'] = 'Productos (' . $cantidadTotalProductos . ')';
+            $item['title'] = 'Productos';
         }
 
         unset($item);
@@ -352,10 +348,6 @@ class CheckoutApiController extends Controller
             ];
 
             $preference = $client->create($preferenceData);
-            \Illuminate\Support\Facades\Log::info('Mercado Pago - Productos del checkout', [
-                'items_enviados' => $preferenceData['items'],
-                'items_recibidos' => $preference->items ?? [],
-            ]);
 
             $checkoutData['preference_id'] = (string) $preference->id;
             $checkoutData['expires_at'] = $finVigencia->timestamp;

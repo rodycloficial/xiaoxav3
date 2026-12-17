@@ -138,12 +138,28 @@ class ReservaStockService
         }
     }
 
+    public function sincronizarReservasVencidas(): void
+    {
+        $idsVariantes = ProductoVariante::query()
+            ->pluck('id_variante')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if (empty($idsVariantes)) {
+            return;
+        }
+
+        $this->obtenerStockDisponibleVariantes($idsVariantes, true);
+    }
+
     /**
      * Devuelve [id_variante => stock_disponible].
-     * Las reservas vencidas se verifican con Mercado Pago antes de liberarse.
+     * Permite consultar todas las reservas al regresar a la tienda.
      */
-    public function obtenerStockDisponibleVariantes(array $idsVariantes): array
-    {
+    public function obtenerStockDisponibleVariantes(
+        array $idsVariantes,
+        bool $consultarTodasLasReservas = false
+    ): array {
         $ids = array_values(array_unique(array_filter(
             array_map('intval', $idsVariantes),
             fn ($id) => $id > 0
@@ -165,7 +181,11 @@ class ReservaStockService
             try {
                 $stockDisponible = $this->mutex($idVariante)->block(
                     15,
-                    function () use ($idVariante, $stockReal) {
+                    function () use (
+                        $idVariante,
+                        $stockReal,
+                        $consultarTodasLasReservas
+                    ) {
                         $clave = $this->clave($idVariante);
                         $datos = Cache::get($clave, []);
                         $reservas = $datos['reservas'] ?? [];
@@ -180,7 +200,10 @@ class ReservaStockService
                         foreach ($reservas as $referencia => $reserva) {
                             $vence = (int) ($reserva['reservada_hasta'] ?? 0);
 
-                            if ($vence > $ahora) {
+                            if (
+                                !$consultarTodasLasReservas &&
+                                $vence > $ahora
+                            ) {
                                 continue;
                             }
 
@@ -200,8 +223,6 @@ class ReservaStockService
                                 unset($reservas[$referencia]);
                                 $cambio = true;
                             }
-
-                            // unknown: conservar la reserva por seguridad.
                         }
 
                         if ($cambio) {
@@ -231,8 +252,6 @@ class ReservaStockService
             } catch (Throwable $e) {
                 report($e);
 
-                // Si no se obtiene el bloqueo, no se liberan reservas:
-                // se calcula conservadoramente con lo que haya en caché.
                 $datos = Cache::get($this->clave($idVariante), []);
                 $reservas = $datos['reservas'] ?? [];
                 $cantidadReservada = 0;

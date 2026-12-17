@@ -153,22 +153,6 @@ class CheckoutController extends Controller
                 );
         }
 
-        $idsSnapshot = collect($idsSnapshot)
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
-
-        if (empty($idsSnapshot)) {
-            session()->forget('checkout_snapshot_disponibles');
-
-            return redirect()->route('carrito.index')
-                ->with(
-                    'error',
-                    'No tienes productos disponibles para comprar.'
-                );
-        }
-
         $carrito = Carrito::with('detalles.variante.producto')
             ->where('id_usuario', Auth::id())
             ->first();
@@ -183,23 +167,31 @@ class CheckoutController extends Controller
                 );
         }
 
-        if ($this->hayVariantesSnapshotNoDisponibles(
+        $detallesDisponibles = $this->obtenerDetallesDisponibles(
             $carrito,
-            $idsSnapshot,
             $reservas
-        )) {
+        );
+
+        $idsDisponibles = $detallesDisponibles
+            ->pluck('id_variante')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsDisponibles)) {
             session()->forget('checkout_snapshot_disponibles');
 
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
-                    'Hay un producto que ya no está disponible'
+                    'No tienes productos disponibles para comprar.'
                 );
         }
 
         session()->put(
             'checkout_snapshot_disponibles',
-            $idsSnapshot
+            $idsDisponibles
         );
 
         return redirect()->route('checkout.index');

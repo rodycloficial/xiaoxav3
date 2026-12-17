@@ -78,14 +78,44 @@ class PagoController extends Controller
         return view('pagos.exito', compact('pedido'));
     }
 
-    public function fallo()
+    public function fallo(Request $request, ReservaStockService $reservas)
     {
+        $this->procesarRetornoMercadoPago(
+            $request,
+            'fallo'
+        );
+
         return view('pagos.fallo');
     }
 
-    public function pendiente()
+    public function pendiente(Request $request, ReservaStockService $reservas)
     {
+        $this->procesarRetornoMercadoPago(
+            $request,
+            'pendiente'
+        );
+
         return view('pagos.pendiente');
+    }
+
+    private function procesarRetornoMercadoPago(
+        Request $request,
+        string $origen
+    ): void {
+        $referencia = (string) $request->input('external_reference', '');
+
+        if (!str_starts_with($referencia, 'CHK-')) {
+            return;
+        }
+
+        $estado = $this->consultarEstadoPagosReferencia($referencia);
+
+        Log::info('Se verificó el estado de los pagos al regresar de Mercado Pago.', [
+            'external_reference' => $referencia,
+            'origen' => $origen,
+            'estado' => $estado,
+            'reserva_conservada' => true,
+        ]);
     }
 
     public function verificarYProcesarPagoAprobado(
@@ -534,25 +564,17 @@ class PagoController extends Controller
                     ], 500);
                 }
 
-                if ($itemsReserva) {
-                    $reservas->liberarVariantes($itemsReserva, $referencia);
-                }
-
-                Cache::put(
-                    "checkout-finalizado:{$referencia}",
-                    true,
-                    now()->addDays(4)
-                );
-
-                Cache::forget("checkout:{$referencia}");
-
-                Log::info('Reserva liberada porque todos los intentos de pago terminaron sin aprobación.', [
+                Log::info('El intento de pago terminó sin aprobación. La reserva se conservará hasta que venza su plazo para permitir posibles reintentos.', [
                     'payment_id' => $payment->id,
                     'status' => $payment->status,
+                    'estado_general' => $estadoGeneral,
                     'external_reference' => $referencia,
+                    'items' => $itemsReserva,
                 ]);
 
-                return response()->json(['status' => 'ok'], 200);
+                return response()->json([
+                    'status' => 'payment_final_waiting_reservation_expiry',
+                ], 200);
             }
 
             return response()->json(['status' => 'ignored'], 200);

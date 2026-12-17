@@ -69,6 +69,8 @@ class HomeController extends Controller
             return redirect()->route('admin.dashboard');
         }
 
+        app(ReservaStockService::class)->sincronizarReservasVencidas();
+
         $hayFiltros = $request->filled('buscar')
             || ($request->filled('categoria') && $request->categoria != 'Todo')
             || $request->has('promocion')
@@ -174,6 +176,8 @@ class HomeController extends Controller
 
     public function show($id)
     {
+        app(ReservaStockService::class)->sincronizarReservasVencidas();
+
         $producto = Producto::with([
             'variantes.imagenes',
             'categoria',
