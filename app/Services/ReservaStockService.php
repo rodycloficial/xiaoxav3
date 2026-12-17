@@ -57,6 +57,7 @@ class ReservaStockService
         return $resultado;
     }
 
+    
     public function estadoPagoReferencia(string $referencia): string
     {
         $token = config('services.mercadopago.access_token')
@@ -67,76 +68,142 @@ class ReservaStockService
         }
 
         try {
-            $response = Http::withToken($token)
-                ->acceptJson()
-                ->timeout(10)
-                ->get('https://api.mercadopago.com/v1/payments/search', [
-                    'sort' => 'date_created',
-                    'criteria' => 'desc',
-                    'external_reference' => $referencia,
-                    'range' => 'date_created',
-                    'begin_date' => 'NOW-4DAYS',
-                    'end_date' => 'NOW',
-                    'limit' => 20,
-                    'offset' => 0,
-                ]);
+            $estados = [];
+            $offset = 0;
+            $limite = 50;
+            $maximoPagos = 500;
+            $total = null;
 
-            if (!$response->successful()) {
-                report(new \RuntimeException(
-                    'Error consultando pagos en Mercado Pago. HTTP ' .
-                    $response->status() . ': ' . $response->body()
-                ));
+            do {
+                $response = Http::withToken($token)
+                    ->acceptJson()
+                    ->timeout(10)
+                    ->get('https://api.mercadopago.com/v1/payments/search', [
+                        'sort' => 'date_created',
+                        'criteria' => 'desc',
+                        'external_reference' => $referencia,
+                        'range' => 'date_created',
+                        'begin_date' => 'NOW-4DAYS',
+                        'end_date' => 'NOW',
+                        'limit' => $limite,
+                        'offset' => $offset,
+                    ]);
 
-                return 'unknown';
-            }
+                if (!$response->successful()) {
+                    report(new \RuntimeException(
+                        'Error consultando pagos en Mercado Pago. HTTP ' .
+                        $response->status() . ': ' . $response->body()
+                    ));
 
-            $pagos = $response->json('results');
+                    return 'unknown';
+                }
 
-            if (!is_array($pagos)) {
-                return 'unknown';
-            }
+                $resultado = $response->json();
 
-            if (empty($pagos)) {
+                if (
+                    !is_array($resultado) ||
+                    !isset($resultado['results']) ||
+                    !is_array($resultado['results'])
+                ) {
+                    return 'unknown';
+                }
+
+                $pagos = $resultado['results'];
+
+                if ($total === null) {
+                    $total = $resultado['paging']['total'] ?? null;
+
+                    if ($total !== null && (!is_numeric($total) || (int) $total < 0)) {
+                        return 'unknown';
+                    }
+
+                    if ($total !== null && (int) $total > $maximoPagos) {
+                        return 'unknown';
+                    }
+                }
+
+                foreach ($pagos as $pago) {
+                    if (
+                        !is_array($pago) ||
+                        !isset($pago['external_reference']) ||
+                        !is_string($pago['external_reference']) ||
+                        !isset($pago['status']) ||
+                        !is_string($pago['status'])
+                    ) {
+                        return 'unknown';
+                    }
+
+                    if ($pago['external_reference'] !== $referencia) {
+                        continue;
+                    }
+
+                    $estado = $pago['status'];
+
+                    if (!in_array($estado, [
+                        'approved',
+                        'pending',
+                        'in_process',
+                        'authorized',
+                        'rejected',
+                        'cancelled',
+                        'expired',
+                        'refunded',
+                        'charged_back',
+                    ], true)) {
+                        return 'unknown';
+                    }
+
+                    $estados[] = $estado;
+                }
+
+                $cantidadRecibida = count($pagos);
+                $offset += $limite;
+
+                if ($total === null) {
+                    if ($cantidadRecibida === $limite) {
+                        return 'unknown';
+                    }
+
+                    break;
+                }
+
+            } while ($offset < (int) $total);
+
+            if (empty($estados)) {
                 return 'no_payment';
             }
 
-            $estados = collect($pagos)
-                ->pluck('status')
-                ->filter(fn ($estado) => is_string($estado) && $estado !== '')
-                ->unique()
-                ->values();
-
-            if ($estados->isEmpty()) {
-                return 'unknown';
-            }
-
-            if ($estados->contains('approved')) {
+            if (in_array('approved', $estados, true)) {
                 return 'approved';
             }
 
-            if ($estados->contains(fn ($estado) => in_array(
-                $estado,
-                ['pending', 'in_process', 'authorized'],
-                true
-            ))) {
+            if (count(array_intersect($estados, [
+                'pending',
+                'in_process',
+                'authorized',
+            ])) > 0) {
                 return 'active';
             }
 
-            if ($estados->every(fn ($estado) => in_array(
-                $estado,
-                ['rejected', 'cancelled', 'expired', 'refunded', 'charged_back'],
-                true
-            ))) {
+            if (count(array_diff($estados, [
+                'rejected',
+                'cancelled',
+                'expired',
+                'refunded',
+                'charged_back',
+            ])) === 0) {
                 return 'final';
             }
 
             return 'unknown';
+
         } catch (Throwable $e) {
             report($e);
 
             return 'unknown';
         }
     }
+
 
     public function sincronizarReservasVencidas(): void
     {

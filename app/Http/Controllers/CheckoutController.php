@@ -658,6 +658,21 @@ class CheckoutController extends Controller
             }
 
             $preference = $client->create($preferenceData);
+            $referenciasActivas = session()->get(
+                'checkout_referencias_activas',
+                []
+            );
+
+            if (!is_array($referenciasActivas)) {
+                $referenciasActivas = [];
+            }
+
+            $referenciasActivas[] = $referencia;
+
+            session()->put(
+                'checkout_referencias_activas',
+                array_values(array_unique($referenciasActivas))
+            );
         } catch (\Throwable $e) {
             Cache::forget("checkout:{$referencia}");
 

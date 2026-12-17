@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use MercadoPago\MercadoPagoConfig;
+use Illuminate\Support\Facades\Auth;
 use MercadoPago\Client\Payment\PaymentClient;
 
 class PagoController extends Controller
@@ -97,6 +98,169 @@ class PagoController extends Controller
 
         return view('pagos.pendiente');
     }
+
+    public function sincronizarReserva(
+        Request $request,
+        ReservaStockService $reservas
+    ) {
+        $referencias = session()->get(
+            'checkout_referencias_activas',
+            []
+        );
+
+        if (!is_array($referencias) || empty($referencias)) {
+            return response()->json([
+                'ok' => true,
+                'recargar' => false,
+            ]);
+        }
+
+        $referenciasRestantes = [];
+        $recargar = false;
+
+        foreach (array_unique($referencias) as $referencia) {
+            if (!is_string($referencia)) {
+                continue;
+            }
+
+            $referencia = trim($referencia);
+
+            if (
+                $referencia === '' ||
+                !str_starts_with(
+                    $referencia,
+                    'CHK-' . Auth::id() . '-'
+                )
+            ) {
+                continue;
+            }
+
+            $checkoutPagado = Cache::get(
+                "checkout-pagado:{$referencia}"
+            );
+
+            if (!empty($checkoutPagado['id_pedido'])) {
+                $recargar = true;
+                continue;
+            }
+
+            $checkout = Cache::get("checkout:{$referencia}");
+
+            if (
+                !$checkout ||
+                (int) ($checkout['id_usuario'] ?? 0) !== (int) Auth::id() ||
+                empty($checkout['items']) ||
+                !is_array($checkout['items'])
+            ) {
+                // Sin datos completos no se puede liberar una reserva con seguridad.
+                $referenciasRestantes[] = $referencia;
+                continue;
+            }
+
+            $itemsReserva = collect($checkout['items'])
+                ->map(function ($item) {
+                    return [
+                        'id_variante' => (int) ($item['id_variante'] ?? 0),
+                        'cantidad' => (int) ($item['cantidad'] ?? 0),
+                    ];
+                })
+                ->filter(function ($item) {
+                    return $item['id_variante'] > 0
+                        && $item['cantidad'] > 0;
+                })
+                ->values()
+                ->all();
+
+            if (empty($itemsReserva)) {
+                $referenciasRestantes[] = $referencia;
+                continue;
+            }
+
+            // Primero se intenta localizar y procesar cualquier pago aprobado.
+            $pedidoProcesado = $this->verificarYProcesarPagoAprobado(
+                $referencia,
+                $reservas
+            );
+
+            if ($pedidoProcesado) {
+                $recargar = true;
+                continue;
+            }
+
+            // Se consulta el estado general de todos los intentos de esa referencia.
+            $estado = $reservas->estadoPagoReferencia($referencia);
+
+            if (in_array($estado, ['active', 'approved'], true)) {
+                // Si la reserva sigue existiendo, se extiende.
+                $reservada = $reservas->extenderVariantes(
+                    $itemsReserva,
+                    $referencia,
+                    259200
+                );
+
+                // Si ya no existe, se intenta recuperarla sin afectar otras referencias.
+                if (!$reservada) {
+                    $reservada = $reservas->reservarVariantes(
+                        $itemsReserva,
+                        $referencia,
+                        259200
+                    );
+                }
+
+                if (!$reservada) {
+                    Log::warning(
+                        'No se pudo extender o recuperar una reserva con un pago activo o aprobado.',
+                        [
+                            'external_reference' => $referencia,
+                            'estado' => $estado,
+                            'id_usuario' => Auth::id(),
+                        ]
+                    );
+                }
+
+                // Aunque falle la recuperación, nunca se libera por un estado activo o aprobado.
+                $referenciasRestantes[] = $referencia;
+                continue;
+            }
+
+            if (in_array($estado, ['final', 'no_payment'], true)) {
+                // Solo se libera la reserva perteneciente a esta referencia.
+                $reservas->liberarVariantes(
+                    $itemsReserva,
+                    $referencia
+                );
+
+                // Se conserva checkout:{referencia} para una posible notificación tardía.
+                $recargar = true;
+
+                Log::info(
+                    'Reserva liberada después de verificar el estado de todos los pagos al regresar a Xiaoxa.',
+                    [
+                        'external_reference' => $referencia,
+                        'estado' => $estado,
+                        'id_usuario' => Auth::id(),
+                        'items' => $itemsReserva,
+                    ]
+                );
+
+                continue;
+            }
+
+            // Ante cualquier resultado incierto, se conserva la referencia.
+            $referenciasRestantes[] = $referencia;
+        }
+
+        session()->put(
+            'checkout_referencias_activas',
+            array_values(array_unique($referenciasRestantes))
+        );
+
+        return response()->json([
+            'ok' => true,
+            'recargar' => $recargar,
+        ]);
+    }
+
 
     private function procesarRetornoMercadoPago(
         Request $request,
