@@ -1031,6 +1031,8 @@ PROMPT;
      * Busca productos. Primero exige que coincidan TODOS los términos (AND).
      * Si no hay resultados y hay más de un término, prueba con coincidencia
      * parcial (OR) y marca $approximate = true para avisar al cliente.
+     *
+     * Busca en: nombre_producto, marca, categoria.nombre_categoria y detalles (JSON).
      */
     private function searchProducts(
         array $criteria,
@@ -1174,6 +1176,11 @@ PROMPT;
                                     'LOWER(marca) LIKE ?',
                                     ['%' . $term . '%']
                                 )
+                                // Búsqueda en el campo JSON "detalles" (CAST a CHAR para MySQL/MariaDB)
+                                ->orWhereRaw(
+                                    'LOWER(CAST(detalles AS CHAR)) LIKE ?',
+                                    ['%' . $term . '%']
+                                )
                                 ->orWhereHas('categoria', function ($categoryQuery) use ($term) {
                                     $categoryQuery->whereRaw(
                                         'LOWER(nombre_categoria) LIKE ?',
@@ -1209,7 +1216,15 @@ PROMPT;
                 Str::lower($product->categoria->nombre_categoria ?? '')
             );
 
-            $searchableText = $name . ' ' . $brandName . ' ' . $categoryName;
+            // Convertir el array "detalles" a texto plano para búsqueda
+            $detailsText = '';
+            if (is_array($product->detalles)) {
+                $detailsText = Str::ascii(Str::lower(json_encode($product->detalles)));
+            } elseif (!empty($product->detalles)) {
+                $detailsText = Str::ascii(Str::lower((string) $product->detalles));
+            }
+
+            $searchableText = $name . ' ' . $brandName . ' ' . $categoryName . ' ' . $detailsText;
 
             $score = 0;
 
