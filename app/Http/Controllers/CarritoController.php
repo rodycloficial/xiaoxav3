@@ -194,14 +194,28 @@ class CarritoController extends Controller
                         (int) ($stocks[$variante->id_variante] ?? 0)
                     );
 
+                    $cantidad = (int) $detalle->cantidad;
+
+                    if (
+                        (int) $producto->estado_producto === 1 &&
+                        $stockDisponible > 0 &&
+                        $cantidad > $stockDisponible
+                    ) {
+                        $cantidad = $stockDisponible;
+
+                        $detalle->cantidad = $cantidad;
+                        $detalle->save();
+                    }
+
                     $disponible = (int) $producto->estado_producto === 1
-                        && $stockDisponible >= (int) $detalle->cantidad;
+                        && $stockDisponible > 0
+                        && $stockDisponible >= $cantidad;
 
                     $items[$detalle->id_variante] = [
                         'id_variante' => $detalle->id_variante,
                         'id_producto' => $producto->id_producto,
                         'nombre' => $producto->nombre_producto,
-                        'cantidad' => (int) $detalle->cantidad,
+                        'cantidad' => $cantidad,
                         'precio' => $producto->precio_oferta
                             ?? $producto->precio,
                         'precio_normal' => $producto->precio,
@@ -217,7 +231,7 @@ class CarritoController extends Controller
 
                     if ($disponible) {
                         $total += $items[$detalle->id_variante]['precio']
-                            * $detalle->cantidad;
+                            * $cantidad;
                     }
                 }
             }
