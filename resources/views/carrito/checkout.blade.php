@@ -272,6 +272,14 @@
                 if (Object.keys(this.errores).length > 0) { return; }
 
                 this.enviando = true;
+
+                // Mantener el checkout como destino al regresar desde Mercado Pago.
+                window.history.pushState(
+                    { checkoutAntesDelPago: true },
+                    '',
+                    window.location.href
+                );
+
                 document.getElementById('form-pedido').submit();
             },
         }

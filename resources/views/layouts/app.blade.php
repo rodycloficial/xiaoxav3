@@ -13,29 +13,7 @@
 
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
-        html.ocultar-regreso-checkout {
-            visibility: hidden !important;
-        }
     </style>
-
-    <script>
-        (() => {
-            const esCarrito = @json(request()->is('carrito'));
-            const claveRegreso = 'xiaoxa_regreso_checkout';
-
-            if (!esCarrito) {
-                return;
-            }
-
-            try {
-                if (sessionStorage.getItem(claveRegreso) === '1') {
-                    document.documentElement.classList.add('ocultar-regreso-checkout');
-                }
-            } catch (error) {
-            }
-        })();
-    </script>
 
     @stack('styles')
 </head>
@@ -60,65 +38,12 @@
         (() => {
             let sincronizandoReserva = false;
 
-            const esCarrito = @json(request()->is('carrito'));
-            const esCheckout = @json(request()->is('finalizar-compra'));
-            const claveRegreso = 'xiaoxa_regreso_checkout';
-
-            const ocultarCarrito = () => {
-                if (esCarrito) {
-                    document.documentElement.classList.add('ocultar-regreso-checkout');
-                }
-            };
-
-            const mostrarCarrito = () => {
-                document.documentElement.classList.remove('ocultar-regreso-checkout');
-
-                try {
-                    sessionStorage.removeItem(claveRegreso);
-                } catch (error) {
-                }
-            };
-
-            const obtenerEstadoRegreso = () => {
-                if (!esCarrito) {
-                    return false;
-                }
-
-                try {
-                    return sessionStorage.getItem(claveRegreso) === '1';
-                } catch (error) {
-                    return false;
-                }
-            };
-
-            if (esCarrito) {
-                window.addEventListener('pagehide', ocultarCarrito);
-            }
-
-            if (esCheckout) {
-                window.addEventListener('pagehide', () => {
-                    try {
-                        sessionStorage.setItem(claveRegreso, '1');
-                    } catch (error) {
-                    }
-                });
-            }
-
             const sincronizarReserva = async () => {
                 if (sincronizandoReserva) {
                     return;
                 }
 
                 sincronizandoReserva = true;
-
-                const ocultarDuranteSincronizacion =
-                    esCarrito &&
-                    (
-                        document.documentElement.classList.contains('ocultar-regreso-checkout') ||
-                        obtenerEstadoRegreso()
-                    );
-
-                let redireccionando = false;
 
                 try {
                     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
@@ -147,52 +72,21 @@
                     const resultado = await response.json();
 
                     if (resultado.ok && resultado.redirect_url) {
-                        redireccionando = true;
-
-                        try {
-                            sessionStorage.removeItem(claveRegreso);
-                        } catch (error) {
-                        }
-
-                        if (ocultarDuranteSincronizacion) {
-                            window.location.replace(resultado.redirect_url);
-                        } else {
-                            window.location.assign(resultado.redirect_url);
-                        }
-
+                        window.location.assign(resultado.redirect_url);
                         return;
                     }
 
                     if (resultado.ok && resultado.recargar) {
-                        redireccionando = true;
-
-                        try {
-                            sessionStorage.removeItem(claveRegreso);
-                        } catch (error) {
-                        }
-
                         window.location.reload();
                     }
                 } catch (error) {
+                    // Si falla la consulta, no se modifica ni se libera ninguna reserva.
                 } finally {
                     sincronizandoReserva = false;
-
-                    if (ocultarDuranteSincronizacion && !redireccionando) {
-                        mostrarCarrito();
-                    }
                 }
             };
 
-            window.addEventListener('pageshow', () => {
-                if (esCheckout) {
-                    try {
-                        sessionStorage.removeItem(claveRegreso);
-                    } catch (error) {
-                    }
-                }
-
-                sincronizarReserva();
-            });
+            window.addEventListener('pageshow', sincronizarReserva);
         })();
     </script>
 </body>
