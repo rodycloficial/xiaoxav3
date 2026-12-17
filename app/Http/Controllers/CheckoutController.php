@@ -690,8 +690,6 @@ class CheckoutController extends Controller
                 );
         }
 
-        session()->forget('checkout_snapshot_disponibles');
-
         $url = app()->environment('production')
             ? $preference->init_point
             : $preference->sandbox_init_point;
