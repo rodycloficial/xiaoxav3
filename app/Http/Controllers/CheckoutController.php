@@ -694,6 +694,13 @@ class CheckoutController extends Controller
             ? $preference->init_point
             : $preference->sandbox_init_point;
 
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'redirect_url' => $url,
+            ]);
+        }
+
         return redirect($url);
     }
 }
