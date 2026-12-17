@@ -201,6 +201,13 @@ class CheckoutController extends Controller
                 );
         }
 
+        $idsDisponibles = $detallesDisponibles
+            ->pluck('id_variante')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
         session()->put(
             'checkout_snapshot_disponibles',
             $idsDisponibles
