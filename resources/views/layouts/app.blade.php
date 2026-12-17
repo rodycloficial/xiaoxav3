@@ -72,6 +72,11 @@
 
                     const resultado = await response.json();
 
+                    if (resultado.ok && resultado.redirect_url) {
+                        window.location.assign(resultado.redirect_url);
+                        return;
+                    }
+
                     if (resultado.ok && resultado.recargar) {
                         window.location.reload();
                     }

@@ -99,6 +99,7 @@ class PagoController extends Controller
         return view('pagos.pendiente');
     }
 
+    
     public function sincronizarReserva(
         Request $request,
         ReservaStockService $reservas
@@ -117,6 +118,8 @@ class PagoController extends Controller
 
         $referenciasRestantes = [];
         $recargar = false;
+        $volverCheckout = false;
+        $snapshotRestaurado = [];
 
         foreach (array_unique($referencias) as $referencia) {
             if (!is_string($referencia)) {
@@ -152,7 +155,6 @@ class PagoController extends Controller
                 empty($checkout['items']) ||
                 !is_array($checkout['items'])
             ) {
-                // Sin datos completos no se puede liberar una reserva con seguridad.
                 $referenciasRestantes[] = $referencia;
                 continue;
             }
@@ -176,7 +178,6 @@ class PagoController extends Controller
                 continue;
             }
 
-            // Primero se intenta localizar y procesar cualquier pago aprobado.
             $pedidoProcesado = $this->verificarYProcesarPagoAprobado(
                 $referencia,
                 $reservas
@@ -187,18 +188,15 @@ class PagoController extends Controller
                 continue;
             }
 
-            // Se consulta el estado general de todos los intentos de esa referencia.
             $estado = $reservas->estadoPagoReferencia($referencia);
 
             if (in_array($estado, ['active', 'approved'], true)) {
-                // Si la reserva sigue existiendo, se extiende.
                 $reservada = $reservas->extenderVariantes(
                     $itemsReserva,
                     $referencia,
                     259200
                 );
 
-                // Si ya no existe, se intenta recuperarla sin afectar otras referencias.
                 if (!$reservada) {
                     $reservada = $reservas->reservarVariantes(
                         $itemsReserva,
@@ -218,20 +216,23 @@ class PagoController extends Controller
                     );
                 }
 
-                // Aunque falle la recuperación, nunca se libera por un estado activo o aprobado.
                 $referenciasRestantes[] = $referencia;
                 continue;
             }
 
             if (in_array($estado, ['final', 'no_payment'], true)) {
-                // Solo se libera la reserva perteneciente a esta referencia.
                 $reservas->liberarVariantes(
                     $itemsReserva,
                     $referencia
                 );
 
-                // Se conserva checkout:{referencia} para una posible notificación tardía.
-                $recargar = true;
+                $snapshotRestaurado = collect($itemsReserva)
+                    ->pluck('id_variante')
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $volverCheckout = true;
 
                 Log::info(
                     'Reserva liberada después de verificar el estado de todos los pagos al regresar a Xiaoxa.',
@@ -246,7 +247,6 @@ class PagoController extends Controller
                 continue;
             }
 
-            // Ante cualquier resultado incierto, se conserva la referencia.
             $referenciasRestantes[] = $referencia;
         }
 
@@ -255,11 +255,26 @@ class PagoController extends Controller
             array_values(array_unique($referenciasRestantes))
         );
 
+        if ($volverCheckout && !empty($snapshotRestaurado)) {
+            session()->put(
+                'checkout_snapshot_disponibles',
+                $snapshotRestaurado
+            );
+        }
+
+        $redirigirCheckout = $volverCheckout
+            && empty($referenciasRestantes)
+            && !empty($snapshotRestaurado);
+
         return response()->json([
             'ok' => true,
             'recargar' => $recargar,
+            'redirect_url' => $redirigirCheckout
+                ? route('checkout.index')
+                : null,
         ]);
     }
+
 
 
     private function procesarRetornoMercadoPago(

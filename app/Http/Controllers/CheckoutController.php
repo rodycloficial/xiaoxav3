@@ -212,8 +212,6 @@ class CheckoutController extends Controller
             ->first();
 
         if (!$carrito) {
-            session()->forget('checkout_snapshot_disponibles');
-
             return redirect()->route('carrito.index')
                 ->with(
                     'error',
