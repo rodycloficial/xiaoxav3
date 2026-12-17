@@ -8,6 +8,7 @@ use App\Models\TipoDocumento;
 use App\Models\Departamento;
 use App\Models\Provincia;
 use App\Models\Distrito;
+use App\Models\DetalleCarrito;
 use App\Services\ReservaStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -55,6 +56,54 @@ class CheckoutController extends Controller
             return (int) $producto->estado_producto === 1
                 && $stockDisponible >= (int) $detalle->cantidad;
         })->values();
+    }
+
+    private function ajustarCantidadesAlStockDisponible(
+        Carrito $carrito,
+        ReservaStockService $reservas
+    ) {
+        $detallesValidos = $carrito->detalles->filter(function ($detalle) {
+            return $detalle->variante
+                && $detalle->variante->producto;
+        })->values();
+
+        if ($detallesValidos->isEmpty()) {
+            return;
+        }
+
+        $idsVariantes = $detallesValidos
+            ->pluck('id_variante')
+            ->unique()
+            ->values()
+            ->all();
+
+        $stocksDisponibles = $reservas->obtenerStockDisponibleVariantes(
+            $idsVariantes
+        );
+
+        foreach ($detallesValidos as $detalle) {
+            $producto = $detalle->variante->producto;
+            $idVariante = (int) $detalle->id_variante;
+
+            if ((int) $producto->estado_producto !== 1) {
+                continue;
+            }
+
+            $stockDisponible = max(
+                0,
+                (int) ($stocksDisponibles[$idVariante] ?? 0)
+            );
+
+            if (
+                $stockDisponible > 0 &&
+                (int) $detalle->cantidad > $stockDisponible
+            ) {
+                $detalle->cantidad = $stockDisponible;
+                $detalle->save();
+            }
+        }
+
+        $carrito->load('detalles.variante.producto');
     }
 
     private function hayVariantesSnapshotNoDisponibles(
@@ -186,6 +235,11 @@ class CheckoutController extends Controller
                 );
         }
 
+        $this->ajustarCantidadesAlStockDisponible(
+            $carrito,
+            $reservas
+        );
+
         $detallesDisponibles = $this->obtenerDetallesDisponibles(
             $carrito,
             $reservas
@@ -224,7 +278,7 @@ class CheckoutController extends Controller
             ]);
 
             foreach (session('carrito') as $idVariante => $item) {
-                \App\Models\DetalleCarrito::updateOrCreate(
+                DetalleCarrito::updateOrCreate(
                     [
                         'id_carrito' => $carrito->id_carrito,
                         'id_variante' => $idVariante,
