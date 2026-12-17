@@ -87,6 +87,18 @@ class PagoController extends Controller
             (string) $request->query('external_reference', '')
         );
 
+        $referenciasSesion = session()->get(
+            'checkout_referencias_activas',
+            []
+        );
+
+        Log::info('MP RETORNO: ingreso a la ruta de retorno.', [
+            'url' => $request->fullUrl(),
+            'external_reference_recibida' => $referencia ?: null,
+            'id_usuario' => Auth::id(),
+            'referencias_sesion' => $referenciasSesion,
+        ]);
+
         if (
             $referencia === '' ||
             !str_starts_with(
@@ -94,10 +106,23 @@ class PagoController extends Controller
                 'CHK-' . Auth::id() . '-'
             )
         ) {
+            Log::warning('MP RETORNO: referencia vacía o no válida. Redirigiendo al carrito.', [
+                'external_reference' => $referencia ?: null,
+                'id_usuario' => Auth::id(),
+                'referencias_sesion' => $referenciasSesion,
+            ]);
+
             return redirect()->route('carrito.index');
         }
 
         $checkout = Cache::get("checkout:{$referencia}");
+
+        Log::info('MP RETORNO: comprobación del checkout en caché.', [
+            'external_reference' => $referencia,
+            'checkout_en_cache' => !empty($checkout),
+            'id_usuario_checkout' => $checkout['id_usuario'] ?? null,
+            'id_usuario_actual' => Auth::id(),
+        ]);
 
         if (
             !$checkout ||
@@ -107,11 +132,21 @@ class PagoController extends Controller
                 "checkout-pagado:{$referencia}"
             );
 
+            Log::warning('MP RETORNO: checkout no encontrado o no pertenece al usuario.', [
+                'external_reference' => $referencia,
+                'checkout_pagado_en_cache' => !empty($checkoutPagado),
+                'id_pedido' => $checkoutPagado['id_pedido'] ?? null,
+            ]);
+
             if (!empty($checkoutPagado['id_pedido'])) {
+                Log::info('MP RETORNO: pedido pagado encontrado. Redirigiendo a pedidos.');
+
                 return redirect()->route('perfil.index', [
                     'seccion' => 'pedidos',
                 ]);
             }
+
+            Log::info('MP RETORNO: redirigiendo al carrito por checkout no válido.');
 
             return redirect()->route('carrito.index');
         }
@@ -132,20 +167,43 @@ class PagoController extends Controller
             array_values(array_unique($referencias))
         );
 
+        Log::info('MP RETORNO: iniciando sincronización de reserva.', [
+            'external_reference' => $referencia,
+            'referencias_activas' => session()->get('checkout_referencias_activas', []),
+        ]);
+
         $resultado = $this->sincronizarReserva(
             $request,
             $reservas
         )->getData(true);
 
+        Log::info('MP RETORNO: resultado de sincronización.', [
+            'external_reference' => $referencia,
+            'resultado' => $resultado,
+        ]);
+
         if (!empty($resultado['redirect_url'])) {
+            Log::info('MP RETORNO: redirección mediante redirect_url.', [
+                'external_reference' => $referencia,
+                'redirect_url' => $resultado['redirect_url'],
+            ]);
+
             return redirect()->to($resultado['redirect_url']);
         }
 
         if (!empty($resultado['recargar'])) {
+            Log::info('MP RETORNO: redirección a pedidos por resultado recargar.', [
+                'external_reference' => $referencia,
+            ]);
+
             return redirect()->route('perfil.index', [
                 'seccion' => 'pedidos',
             ]);
         }
+
+        Log::info('MP RETORNO: redirección final a checkout.', [
+            'external_reference' => $referencia,
+        ]);
 
         return redirect()->route('checkout.index');
     }
