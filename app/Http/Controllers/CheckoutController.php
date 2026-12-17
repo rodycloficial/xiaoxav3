@@ -633,7 +633,7 @@ class CheckoutController extends Controller
                 ],
                 'back_urls' => [
                     'success' => route('pago.exito'),
-                    'failure' => route('pago.fallo'),
+                    'failure' => route('pago.retorno'),
                     'pending' => route('pago.pendiente'),
                 ],
                 'notification_url' => route('pago.webhook'),

@@ -79,6 +79,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/pago/exito', [PagoController::class, 'exito'])->name('pago.exito');
     Route::get('/pago/fallo', [PagoController::class, 'fallo'])->name('pago.fallo');
     Route::get('/pago/pendiente', [PagoController::class, 'pendiente'])->name('pago.pendiente');
+
+    Route::get('/pago/retorno', [PagoController::class, 'retorno'])
+        ->name('pago.retorno');
 });
 
 Route::middleware(['auth', 'verified', 'role:1'])

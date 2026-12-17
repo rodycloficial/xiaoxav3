@@ -79,6 +79,77 @@ class PagoController extends Controller
         return view('pagos.exito', compact('pedido'));
     }
 
+    public function retorno(
+        Request $request,
+        ReservaStockService $reservas
+    ) {
+        $referencia = trim(
+            (string) $request->query('external_reference', '')
+        );
+
+        if (
+            $referencia === '' ||
+            !str_starts_with(
+                $referencia,
+                'CHK-' . Auth::id() . '-'
+            )
+        ) {
+            return redirect()->route('carrito.index');
+        }
+
+        $checkout = Cache::get("checkout:{$referencia}");
+
+        if (
+            !$checkout ||
+            (int) ($checkout['id_usuario'] ?? 0) !== (int) Auth::id()
+        ) {
+            $checkoutPagado = Cache::get(
+                "checkout-pagado:{$referencia}"
+            );
+
+            if (!empty($checkoutPagado['id_pedido'])) {
+                return redirect()->route('perfil.index', [
+                    'seccion' => 'pedidos',
+                ]);
+            }
+
+            return redirect()->route('carrito.index');
+        }
+
+        $referencias = session()->get(
+            'checkout_referencias_activas',
+            []
+        );
+
+        if (!is_array($referencias)) {
+            $referencias = [];
+        }
+
+        $referencias[] = $referencia;
+
+        session()->put(
+            'checkout_referencias_activas',
+            array_values(array_unique($referencias))
+        );
+
+        $resultado = $this->sincronizarReserva(
+            $request,
+            $reservas
+        )->getData(true);
+
+        if (!empty($resultado['redirect_url'])) {
+            return redirect()->to($resultado['redirect_url']);
+        }
+
+        if (!empty($resultado['recargar'])) {
+            return redirect()->route('perfil.index', [
+                'seccion' => 'pedidos',
+            ]);
+        }
+
+        return redirect()->route('checkout.index');
+    }
+
     public function fallo(Request $request, ReservaStockService $reservas)
     {
         $this->procesarRetornoMercadoPago(
@@ -99,7 +170,6 @@ class PagoController extends Controller
         return view('pagos.pendiente');
     }
 
-    
     public function sincronizarReserva(
         Request $request,
         ReservaStockService $reservas
@@ -274,8 +344,6 @@ class PagoController extends Controller
                 : null,
         ]);
     }
-
-
 
     private function procesarRetornoMercadoPago(
         Request $request,
