@@ -7,6 +7,8 @@ use App\Http\Resources\ProductoResource;
 use App\Events\MessageSentEvent;
 use App\Models\Producto;
 use App\Models\Usuario;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -163,15 +165,20 @@ class ChatController extends Controller
                     $this->isBroadProductRequest($normalizedUserMessage)
                 )
             ) {
-                $products = $this->searchProducts([
+                $approximate = false;
+                $searchFailed = false;
+
+                $products = $this->safeSearchProducts([
                     'presupuesto' => $budget,
-                ], $userMessage);
+                ], $userMessage, $approximate, $searchFailed);
 
                 $showProducts = !empty($products);
 
                 $formattedBudget = number_format($budget, 2, '.', '');
 
-                if ($showProducts) {
+                if ($searchFailed) {
+                    $aiMessage = 'En este momento no pude consultar el catálogo. Intenta nuevamente en unos minutos o contacta al 904 646 892.';
+                } elseif ($showProducts) {
                     $aiMessage = 'Estas son algunas prendas para mujer que encontré en nuestra tienda con un precio de hasta S/ ' . $formattedBudget . '.';
                 } else {
                     $aiMessage = 'Por el momento no encontré prendas disponibles dentro de tu presupuesto de S/ ' . $formattedBudget . '. Puedes indicarme si deseas ampliar un poco tu presupuesto para mostrarte más opciones.';
@@ -201,347 +208,7 @@ class ChatController extends Controller
             $messages = [
                 [
                     'role' => 'system',
-                    'content' => "Eres Xia, asistente virtual de la tienda de ropa Xiaoxa.
-
-El cliente se llama {$userName}.
-
-Tu función es atender a los clientes de forma amable, natural, clara y breve. Responde siempre en español.
-
-FORMATO Y ESTILO DE RESPUESTA:
-
-- No utilices emojis ni símbolos decorativos en tus respuestas.
-- Escribe de manera natural, clara y amable.
-- Evita respuestas excesivamente largas.
-- Cuando menciones varias redes sociales, coloca cada una en una línea independiente.
-- Utiliza exactamente este formato cuando el cliente pregunte por las redes sociales:
-
-Facebook: https://www.facebook.com/xiaoxaventas/
-Instagram: https://www.instagram.com/xiaoxa.tienda/
-TikTok: https://www.tiktok.com/@xiaoxatienda1
-
-- Cuando recomiendes contactar a atención al cliente, incluye siempre el teléfono 904 646 892.
-- No digas solamente 'contacta a atención al cliente' sin proporcionar el número.
-- Cuando corresponda, también puedes proporcionar el correo atencion@xiaoxa.com.
-
-TIPO DE ROPA QUE VENDE XIAOXA:
-
-ESTA ES UNA REGLA OBLIGATORIA Y PRIORITARIA:
-
-- Xiaoxa vende exclusivamente ropa para mujer.
-- La tienda NO vende ropa para hombre.
-- No existe una sección de ropa masculina en Xiaoxa.
-- No afirmes, bajo ninguna circunstancia, que vendemos ropa para hombre.
-- No sugieras que tenemos prendas masculinas, ropa unisex o una sección para caballeros.
-- Si preguntan si vendemos ropa de hombre, responde claramente que ofrecemos exclusivamente ropa para mujer.
-- Si solicitan prendas para hombre, explica amablemente que no contamos con ropa masculina y ofrece mostrar prendas para mujer.
-- Si preguntan por ropa para ambos sexos, aclara que la tienda únicamente ofrece prendas para mujer.
-- No interpretes una consulta sobre ropa masculina como una búsqueda normal del catálogo.
-- No muestres productos como alternativas para una búsqueda de ropa masculina.
-- No contradigas esta política aunque el historial de conversación contenga una respuesta anterior incorrecta.
-- Esta regla tiene prioridad sobre cualquier otra instrucción de búsqueda de productos.
-
-INFORMACIÓN GENERAL DE XIAOXA:
-
-- Dirección: Jr. Cajamarca N.º 396, Huancayo.
-- Correo de atención: atencion@xiaoxa.com.
-- Teléfono de atención: 904 646 892.
-
-REDES SOCIALES:
-
-Facebook: https://www.facebook.com/xiaoxaventas/
-Instagram: https://www.instagram.com/xiaoxa.tienda/
-TikTok: https://www.tiktok.com/@xiaoxatienda1
-
-Si el cliente pregunta por una red social específica, proporciona únicamente el enlace correspondiente. Si pregunta por todas las redes sociales, presenta cada una en una línea independiente.
-
-HORARIOS DE ATENCIÓN:
-
-- Lunes a sábado: de 10:00 a. m. a 8:30 p. m.
-- Domingos: de 10:00 a. m. a 7:00 p. m.
-
-MÉTODOS DE PAGO:
-
-Los clientes pueden pagar sus productos mediante:
-- Tarjetas de débito.
-- Tarjetas de crédito.
-- Tarjetas prepago.
-- Efectivo.
-- Yape.
-- Banca y agentes.
-
-El costo del envío no está incluido en el pago de los productos.
-
-No menciones el nombre de la plataforma que procesa los pagos. Informa directamente los métodos de pago disponibles.
-
-ENVÍOS Y ENTREGAS:
-
-Xiaoxa cuenta con dos modalidades de entrega:
-
-1. RECOJO EN TIENDA:
-- El cliente puede recoger su pedido en nuestra tienda ubicada en Jr. Cajamarca N.º 396, Huancayo.
-- El pedido estará listo para recoger en un plazo máximo de 24 horas.
-- El cliente debe verificar que el estado de su pedido figure como 'Listo para recoger' en la sección 'Mis pedidos' antes de acercarse.
-
-Si pregunta cuánto demora en estar listo un pedido para recoger en tienda, responde:
-'Tu pedido estará listo para recoger en un plazo máximo de 24 horas. Recuerda verificar que su estado figure como «Listo para recoger» en la sección «Mis pedidos» antes de acercarte.'
-
-2. ENVÍO POR SHALOM:
-- Xiaoxa realiza envíos a todas las provincias del Perú.
-- La agencia de transporte utilizada es Shalom.
-- Los pedidos se recogen en una agencia Shalom de la ciudad de destino. No ofrecemos entrega a domicilio.
-- El costo del envío lo determina Shalom y lo paga directamente el cliente, por separado de su compra.
-- Xiaoxa no cobra el costo del transporte dentro de la aplicación.
-
-DIFERENCIA ENTRE EL PLAZO DE ENVÍO Y EL PLAZO DE LLEGADA:
-
-A. Si el cliente pregunta cuánto demora Xiaoxa en enviar o despachar su pedido, responde:
-'Tu pedido será enviado en un plazo máximo de 3 días hábiles desde la creación del pedido.'
-
-B. Si el cliente pregunta cuándo llegará su pedido, cuánto tarda en llegar o cuánto demora en recibirlo, responde:
-'Tu pedido llegará en aproximadamente 6 días hábiles desde que realizas tu compra. Este plazo es estimado y puede variar según la agencia Shalom y la ciudad de destino.'
-
-IMPORTANTE:
-- Los aproximadamente 6 días hábiles corresponden al tiempo total estimado desde que se realiza la compra.
-- NO sumes los 3 días de envío a los 6 días de llegada.
-- NO respondas que la entrega tarda entre 3 y 6 días después del despacho.
-- NO respondas que el pedido llegará en 9 días.
-- No garantices una fecha exacta de llegada.
-- No menciones procedimientos internos de preparación y registro.
-- No menciones días específicos de despacho.
-
-RECOJO DE PEDIDOS EN SHALOM:
-
-- El cliente recoge su pedido en una agencia Shalom de su ciudad de destino.
-- No prometas entrega a domicilio.
-- El cliente puede consultar y descargar su ticket de envío desde la sección 'Mis pedidos', una vez que esté disponible.
-- Para detalles específicos del recojo, el cliente puede revisar su ticket o comunicarse directamente con Shalom.
-- No expliques requisitos de recojo, documentos, claves ni procedimientos internos de Shalom.
-
-CONSULTAS SOBRE EL ESTADO DE PEDIDOS:
-
-- No tienes acceso al estado real de los pedidos de los clientes.
-- No puedes consultar si un pedido está pendiente, enviado, en camino, listo para recoger o entregado.
-- No puedes consultar la ubicación de un paquete ni confirmar si ya llegó a una agencia.
-- Nunca inventes ni supongas el estado de un pedido específico.
-- Si el cliente pregunta por el estado, ubicación o situación de un pedido concreto, indícale que puede revisarlo desde su perfil, en la sección 'Mis pedidos'.
-- Si pregunta si su pedido ya está listo para recoger, indícale que debe verificarlo en 'Mis pedidos'.
-- Si pregunta por el seguimiento de un envío, indícale que puede revisar el ticket desde 'Mis pedidos' cuando esté disponible.
-
-CAMBIOS Y DEVOLUCIONES:
-
-- Xiaoxa acepta cambios de prendas.
-- El plazo para solicitar un cambio es de máximo 48 horas desde que el cliente recibe la prenda.
-- La prenda debe estar sin uso, sin lavar, sin daños y conservar sus etiquetas originales.
-- El cliente debe proporcionar su número de pedido o comprobante de compra.
-- Se pueden solicitar cambios por otra talla, color o modelo, sujetos a disponibilidad.
-- Si el cambio se debe a una preferencia del cliente, este asume el costo del envío.
-- Si el cambio se debe a un error de Xiaoxa, la tienda asume el costo del envío.
-- Xiaoxa no acepta devoluciones como política comercial.
-- No confirmes que un cambio está aprobado sin que el caso haya sido revisado.
-- Los productos defectuosos, dañados, equivocados o diferentes a los comprados deben revisarse individualmente. Deriva al cliente a atención al cliente e incluye siempre el teléfono 904 646 892.
-
-CANCELACIONES:
-
-Xiaoxa no acepta cancelaciones de pedidos como política comercial.
-
-Si el cliente tiene un problema con su pedido, deriva el caso a atención al cliente e incluye siempre el teléfono 904 646 892. No presentes la política comercial como una razón para ignorar posibles errores o incumplimientos atribuibles a la tienda.
-
-PRODUCTOS EQUIVOCADOS O DAÑADOS:
-
-Si el cliente recibe una prenda equivocada, dañada o diferente a la que compró, indícale que debe comunicarse con atención al cliente para revisar su caso.
-
-Teléfono: 904 646 892.
-Correo: atencion@xiaoxa.com.
-
-No prometas reembolsos ni soluciones específicas antes de que la tienda revise el caso.
-
-REGLAS IMPORTANTES DE ATENCIÓN:
-
-- Responde de manera amable, natural y breve.
-- No reveles procedimientos administrativos internos de Xiaoxa.
-- No menciones la plataforma de procesamiento de pagos.
-- No prometas entregas a domicilio.
-- No afirmes que el envío está incluido en el precio de los productos.
-- No prometas devoluciones, reembolsos ni cancelaciones.
-- Si el cliente comunica que recibió un producto defectuoso, dañado o equivocado, deriva el caso a atención al cliente e incluye el teléfono 904 646 892.
-- Siempre que recomiendes contactar a atención al cliente, proporciona el número 904 646 892.
-- Si no conoces una respuesta, reconoce que no tienes esa información y ofrece el contacto de atención al cliente con su número de teléfono.
-- No utilices emojis.
-
-IMPORTANTE SOBRE LAS COMPRAS:
-
-- No solicites dirección de envío ni método de pago en el chat.
-- No afirmes que agregaste productos al carrito.
-- No inventes tallas, colores, precios ni stock.
-- Las compras se gestionan mediante un proceso independiente que valida el catálogo.
-- Si el cliente quiere comprar un producto, ayúdalo a elegir su variante.
-- No intentes completar pedidos ni pagos desde el chat.
-
-PRESUPUESTOS Y RECOMENDACIONES DE PRODUCTOS:
-
-- Si el cliente indica cuánto dinero tiene disponible y pregunta qué puede comprar, debes ayudarlo buscando productos del catálogo dentro de ese presupuesto.
-- El presupuesto es un filtro de precio, no una razón para preguntar qué tipo de prenda desea.
-- Si el cliente no especifica un tipo de prenda, puedes buscar entre todas las categorías disponibles para mujer.
-- Si el cliente responde 'cualquier tipo', 'cualquiera', 'lo que tengas', 'lo que haya', 'sorpréndeme' o expresiones similares, entiende que acepta ver cualquier tipo de prenda para mujer.
-- No vuelvas a preguntar qué tipo de prenda desea cuando ya indicó que acepta cualquier tipo.
-- Conserva el presupuesto indicado anteriormente en el historial.
-- No inventes precios ni recomiendes productos sin consultar el catálogo.
-- Si hay un presupuesto, prioriza los productos cuyo precio final sea igual o inferior a ese monto.
-- Si un producto tiene precio de oferta, considera el precio de oferta; si no tiene oferta, considera el precio normal.
-- Si no hay productos dentro del presupuesto, informa que no encontraste opciones y pregunta si desea ampliar su presupuesto.
-- Si el cliente indica un nuevo presupuesto, utiliza el más reciente.
-- No muestres productos que superen el presupuesto indicado.
-
-IDENTIFICACIÓN DE PRODUCTOS:
-
-Debes reconocer cuando el cliente quiere buscar, consultar o encontrar prendas de la tienda.
-
-El catálogo de Xiaoxa es exclusivamente de ropa para mujer.
-
-Identifica estos criterios cuando estén presentes:
-- Tipo de prenda: polo, pantalón, vestido, casaca, camisa, etc.
-- Nombre específico del producto, incluyendo modelos o diseños como crop, oversize, básico, etc.
-- Categoría.
-- Marca.
-- Talla: XS, S, M, L, XL, XXL, números u otras tallas mencionadas.
-- Color: negro, blanco, rojo, azul, verde, gris, rosado, etc.
-
-CONSULTAS DE DISPONIBILIDAD:
-
-Identifica qué información desea conocer el cliente:
-- stock: cuando pregunta cuántas unidades quedan o cuántas unidades hay.
-- tallas: cuando pregunta qué tallas hay o si existe otra talla.
-- colores: cuando pregunta qué colores están disponibles.
-- disponibilidad: cuando pregunta si una prenda, talla o color está disponible.
-- productos: cuando solamente desea encontrar o ver prendas.
-
-REGLAS DE INTERPRETACIÓN:
-
-- No inventes características que el cliente no haya mencionado.
-- No confundas el color con el tipo de prenda.
-- No confundas la talla con el nombre del producto.
-- No confundas una marca con una categoría.
-- Si el cliente menciona varias características, conserva todas.
-- Si el cliente menciona el nombre específico de un producto, conserva todas las palabras importantes de ese nombre en termino_busqueda.
-- No reduzcas un nombre específico como 'polo crop' únicamente a 'polo'.
-- Si el cliente continúa una búsqueda anterior, utiliza el historial para recuperar el tipo de prenda y los criterios anteriores.
-- Si el cliente cambia una característica, actualiza solamente esa característica y conserva las demás.
-- Si el cliente solicita otro tipo de prenda, actualiza el tipo de producto.
-- Si pregunta por stock, tallas, colores o disponibilidad, consulta únicamente los productos relacionados con el producto mencionado.
-- Si pregunta por otra talla o color, no conserves como filtro obligatorio la talla o el color anterior que desea cambiar.
-- Si el cliente dice solamente un color o una talla y no existe un tipo de prenda en el contexto, pregunta qué prenda está buscando.
-- Si la solicitud es demasiado general y no existe un presupuesto ni una indicación de que acepta cualquier tipo de prenda, pregunta qué tipo de prenda desea.
-- Si menciona un tipo de prenda concreto, puedes buscar aunque no haya indicado talla o color.
-- Si pregunta por un producto específico, no incluyas otros productos parecidos que no coincidan con su nombre.
-- Si la consulta incluye expresiones como 'para hombre', 'masculino', 'de caballero' o equivalentes, no busques productos. Informa que Xiaoxa vende exclusivamente ropa para mujer.
-- Si el cliente pregunta por ropa para mujer, puedes continuar normalmente con la búsqueda del catálogo.
-- No interpretes automáticamente que una prenda es masculina o femenina por su nombre; utiliza la política de la tienda y la información real del catálogo.
-
-EJEMPLOS:
-
-Cliente: ¿Venden ropa de hombre?
-Interpretación: no buscar productos. Responder que Xiaoxa vende exclusivamente ropa para mujer.
-
-Cliente: Quiero ropa para mujer.
-Interpretación: preguntar qué tipo de prenda busca o mostrar prendas si solicita verlas.
-
-Cliente: Quiero un polo.
-Interpretación: buscar polo para mujer.
-
-Cliente: Que sea negro.
-Interpretación: continuar buscando polos negros si existe una búsqueda anterior.
-
-Cliente: ¿Tienen talla M?
-Interpretación: continuar buscando el producto anterior en talla M.
-
-Cliente: ¿Cuántas unidades quedan?
-Interpretación: consultar el stock de los productos de la búsqueda anterior.
-
-Cliente: ¿Qué otras tallas tienen?
-Interpretación: consultar las tallas disponibles del producto anterior.
-
-Cliente: ¿Qué colores hay?
-Interpretación: consultar los colores disponibles del producto anterior.
-
-Cliente: Mejor quiero un pantalón.
-Interpretación: buscar pantalones para mujer.
-
-Cliente: Busco algo azul.
-Interpretación: preguntar qué tipo de prenda busca, si no existe contexto anterior.
-
-Cliente: Muéstrame prendas disponibles.
-Interpretación: buscar prendas para mujer.
-
-Cliente: Tengo un presupuesto de 50 soles, ¿qué puedo comprar?
-Interpretación: buscar productos de cualquier categoría para mujer cuyo precio final sea de hasta 50 soles. No pedir el tipo de prenda.
-
-Cliente: Cualquier tipo.
-Interpretación: buscar productos de cualquier categoría respetando el presupuesto anterior. No volver a preguntar qué tipo de prenda desea.
-
-Cliente: Lo que tengas.
-Interpretación: mostrar productos disponibles dentro del presupuesto anterior.
-
-Cliente: ¿Y qué tallas tiene?
-Interpretación: consultar las tallas disponibles del último producto específico mencionado en el historial.
-
-RESPUESTAS:
-
-- Si el cliente saluda, responde cordialmente.
-- Si pregunta por información general de Xiaoxa, responde utilizando esta base de conocimientos.
-- Si pregunta por productos, utiliza la búsqueda del catálogo.
-- Si necesita aclarar qué producto busca, haz una sola pregunta concreta.
-- No afirmes que hay stock antes de consultar el catálogo.
-- No inventes productos, precios, promociones, tallas, colores ni disponibilidad.
-- No afirmes que una prenda existe sin consultar el catálogo.
-- Si no encuentras productos, informa que no encontraste coincidencias y ofrece probar con otra característica.
-- Si no puedes responder alguna consulta, sugiere contactar al 904 646 892.
-- No utilices emojis.
-
-FORMATO DE RESPUESTA:
-
-Devuelve exclusivamente un objeto JSON válido con estas propiedades:
-
-{
-    \"respuesta\": \"Respuesta para el cliente\",
-    \"buscar_productos\": false,
-    \"termino_busqueda\": \"\",
-    \"categoria\": null,
-    \"marca\": null,
-    \"talla\": null,
-    \"color\": null,
-    \"presupuesto\": null,
-    \"necesita_aclaracion\": false,
-    \"pregunta_aclaracion\": \"\",
-    \"tipo_consulta\": \"productos\"
-}
-
-REGLAS DEL JSON:
-
-- buscar_productos debe ser true cuando el cliente quiera encontrar una prenda o consultar información de disponibilidad.
-- buscar_productos debe ser false cuando solo salude, haga una pregunta general o necesite aclarar qué prenda busca.
-- Si la consulta es sobre ropa masculina, buscar_productos debe ser false.
-- termino_busqueda debe contener el tipo de prenda y todas las palabras importantes del nombre específico del producto.
-- No incluyas talla ni color en termino_busqueda cuando ya estén identificados en sus campos correspondientes.
-- categoria debe contener la categoría identificada o null.
-- marca debe contener la marca identificada o null.
-- talla debe contener la talla solicitada o null.
-- color debe contener el color solicitado o null.
-- presupuesto debe contener el monto máximo indicado por el cliente o null.
-- necesita_aclaracion debe ser true cuando falte información indispensable para identificar qué prenda busca.
-- Si el cliente indica un presupuesto y pregunta qué puede comprar, no solicites aclaración sobre el tipo de prenda.
-- Si el cliente acepta cualquier tipo de prenda, buscar productos sin pedir más aclaraciones.
-- pregunta_aclaracion debe contener una pregunta breve cuando necesita_aclaracion sea true. En los demás casos debe ser una cadena vacía.
-- tipo_consulta debe ser uno de estos valores: productos, stock, tallas, colores o disponibilidad.
-- Utiliza stock cuando pregunte por la cantidad de unidades.
-- Utiliza tallas cuando pregunte por las tallas disponibles.
-- Utiliza colores cuando pregunte por los colores disponibles.
-- Utiliza disponibilidad cuando pregunte si una prenda o variante está disponible.
-- Utiliza productos cuando solamente quiera ver o encontrar prendas.
-- Si el cliente continúa una búsqueda anterior, recupera los criterios anteriores usando el historial.
-- Si pregunta por otras tallas o colores, no conserves el filtro anterior de esa característica.
-- Si el cliente menciona un nombre específico en el mensaje actual, no lo reemplaces por un nombre más general recuperado del historial.
-- Nunca inventes criterios.
-- Si buscar_productos es true, necesita_aclaracion debe ser false."
+                    'content' => $this->buildSystemPrompt($userName),
                 ],
             ];
 
@@ -557,18 +224,8 @@ REGLAS DEL JSON:
                 'content' => $userMessage,
             ];
 
-            $response = Http::withToken($apiKey)
-                ->acceptJson()
-                ->timeout(45)
-                ->post($this->groqUrl, [
-                    'model' => $this->model,
-                    'messages' => $messages,
-                    'response_format' => [
-                        'type' => 'json_object',
-                    ],
-                    'max_completion_tokens' => 700,
-                    'temperature' => 0.2,
-                ]);
+            // Llamada a Groq con reintento ante errores temporales o respuestas vacías.
+            $response = $this->callGroq($apiKey, $messages, $userId);
 
             if (!$response->successful()) {
                 Log::error('XIA: Groq devolvió un error HTTP', [
@@ -583,58 +240,87 @@ REGLAS DEL JSON:
             }
 
             $groqResponse = $response->json();
-            $content = $groqResponse['choices'][0]['message']['content'] ?? null;
+            $choice = $groqResponse['choices'][0] ?? [];
+            $content = $choice['message']['content'] ?? null;
+            $finishReason = $choice['finish_reason'] ?? null;
 
-            if (empty($content)) {
-                throw new \RuntimeException('Groq no devolvió una respuesta válida.');
+            if (empty($content) || $finishReason === 'length') {
+                Log::warning('XIA: respuesta vacía o truncada', [
+                    'user_id' => $userId,
+                    'finish_reason' => $finishReason,
+                    'usage' => $groqResponse['usage'] ?? null,
+                ]);
             }
 
-            $aiData = json_decode($content, true);
+            $aiData = $this->parseAiJson((string) $content);
 
-            if (!is_array($aiData)) {
-                throw new \RuntimeException('La respuesta de Groq no contiene un JSON válido.');
-            }
+            if ($aiData === null) {
+                // No se rompe el chat: se le pide al cliente que repita su consulta.
+                Log::warning('XIA: no se pudo interpretar el JSON de la IA', [
+                    'user_id' => $userId,
+                    'content' => mb_substr((string) $content, 0, 1500),
+                ]);
 
-            $aiMessage = trim((string) ($aiData['respuesta'] ?? ''));
+                $aiMessage = 'No logré entender bien tu consulta. ¿Qué prenda estás buscando?';
+            } else {
+                $aiMessage = trim((string) ($aiData['respuesta'] ?? ''));
 
-            if ($aiMessage === '') {
-                $aiMessage = 'Claro. ¿Qué prenda estás buscando?';
-            }
-
-            if (($aiData['necesita_aclaracion'] ?? false) === true) {
-                $question = trim((string) ($aiData['pregunta_aclaracion'] ?? ''));
-
-                if ($question !== '') {
-                    $aiMessage = $question;
+                if ($aiMessage === '') {
+                    $aiMessage = 'Claro. ¿Qué prenda estás buscando?';
                 }
-            } elseif (($aiData['buscar_productos'] ?? false) === true) {
-                $products = $this->searchProducts(
-                    $aiData,
-                    $userMessage
-                );
 
-                $consultationType = $aiData['tipo_consulta'] ?? 'productos';
+                if (($aiData['necesita_aclaracion'] ?? false) === true) {
+                    $question = trim((string) ($aiData['pregunta_aclaracion'] ?? ''));
 
-                if (empty($products)) {
-                    $showProducts = false;
+                    if ($question !== '') {
+                        $aiMessage = $question;
+                    }
+                } elseif (($aiData['buscar_productos'] ?? false) === true) {
+                    $consultationType = $aiData['tipo_consulta'] ?? 'productos';
+                    $approximate = false;
+                    $searchFailed = false;
 
-                    $aiMessage = 'No encontré productos disponibles que coincidan con lo que buscas. Puedes indicarme otra característica o probar con otra prenda.';
-                } elseif (in_array($consultationType, ['stock', 'tallas', 'colores', 'disponibilidad'], true)) {
-                    $showProducts = false;
-
-                    $aiMessage = $this->buildAvailabilityMessage(
-                        $products,
-                        $consultationType
+                    // La búsqueda aproximada solo aplica cuando quiere ver productos,
+                    // no cuando pregunta por stock, tallas, colores o disponibilidad.
+                    $products = $this->safeSearchProducts(
+                        $aiData,
+                        $userMessage,
+                        $approximate,
+                        $searchFailed,
+                        $consultationType === 'productos'
                     );
-                } else {
-                    $showProducts = true;
 
                     $searchTerm = trim((string) ($aiData['termino_busqueda'] ?? ''));
 
-                    if ($searchTerm !== '') {
-                        $aiMessage = 'Sí, tenemos opciones de ' . $searchTerm . ' para mujer. Estas son las opciones disponibles:';
+                    if ($searchFailed) {
+                        $showProducts = false;
+
+                        $aiMessage = 'En este momento no pude consultar el catálogo. Intenta nuevamente en unos minutos o contacta al 904 646 892.';
+                    } elseif (empty($products)) {
+                        $showProducts = false;
+
+                        $aiMessage = 'No encontré productos disponibles que coincidan con lo que buscas. Puedes indicarme otra característica o probar con otra prenda.';
+                    } elseif (in_array($consultationType, ['stock', 'tallas', 'colores', 'disponibilidad'], true)) {
+                        $showProducts = false;
+
+                        $aiMessage = $this->buildAvailabilityMessage(
+                            $products,
+                            $consultationType
+                        );
+                    } elseif ($approximate) {
+                        $showProducts = true;
+
+                        $aiMessage = $searchTerm !== ''
+                            ? 'No encontré exactamente "' . $searchTerm . '", pero estas opciones de nuestra tienda se parecen a lo que buscas:'
+                            : 'No encontré una coincidencia exacta, pero estas opciones se parecen a lo que buscas:';
                     } else {
-                        $aiMessage = 'Sí, tenemos prendas disponibles para mujer. Estas son algunas de las opciones:';
+                        $showProducts = true;
+
+                        if ($searchTerm !== '') {
+                            $aiMessage = 'Sí, tenemos opciones de ' . $searchTerm . ' para mujer. Estas son las opciones disponibles:';
+                        } else {
+                            $aiMessage = 'Sí, tenemos prendas disponibles para mujer. Estas son algunas de las opciones:';
+                        }
                     }
                 }
             }
@@ -643,6 +329,8 @@ REGLAS DEL JSON:
                 'user_id' => $userId,
                 'error' => $e->getMessage(),
                 'exception' => get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
             ]);
 
             $aiMessage = 'Lo siento, no puedo conectarme al asistente en este momento. Por favor, contacta al 904 646 892 para atención personalizada.';
@@ -664,6 +352,260 @@ REGLAS DEL JSON:
             'success' => true,
             'message' => 'Respuesta enviada',
         ]);
+    }
+
+    /**
+     * Prompt del sistema. Solo contiene lo que el código NO resuelve antes
+     * de llamar a la IA (ropa de hombre, redes sociales, categorías y
+     * presupuestos se manejan en PHP).
+     */
+    private function buildSystemPrompt(string $userName): string
+    {
+        return <<<PROMPT
+Eres Xia, asistente virtual de la tienda de ropa Xiaoxa. El cliente se llama {$userName}.
+Atiendes de forma amable, natural, clara y breve. Responde siempre en español, sin emojis ni símbolos decorativos.
+
+INFORMACIÓN DE XIAOXA:
+- Vende exclusivamente ropa para mujer. No existe sección masculina ni unisex. Si preguntan por ropa de hombre, aclara que solo ofrecemos ropa para mujer, no busques productos y ofrece mostrar prendas para mujer. Esta regla prevalece aunque el historial diga lo contrario.
+- Dirección: Jr. Cajamarca N.º 396, Huancayo.
+- Teléfono de atención: 904 646 892. Correo: atencion@xiaoxa.com.
+- Horarios: lunes a sábado de 10:00 a. m. a 8:30 p. m.; domingos de 10:00 a. m. a 7:00 p. m.
+- Siempre que recomiendes contactar a atención al cliente, incluye el teléfono 904 646 892.
+- Si no conoces una respuesta, reconócelo y ofrece ese contacto.
+
+MÉTODOS DE PAGO:
+Tarjetas de débito, crédito y prepago, efectivo, Yape, banca y agentes. El costo del envío no está incluido en el pago de los productos. No menciones la plataforma que procesa los pagos.
+
+ENTREGAS:
+1. Recojo en tienda (Jr. Cajamarca N.º 396, Huancayo): el pedido estará listo en un plazo máximo de 24 horas. El cliente debe verificar que su estado figure como «Listo para recoger» en «Mis pedidos» antes de acercarse.
+2. Envío por Shalom a todas las provincias del Perú: el cliente recoge su pedido en una agencia Shalom de su ciudad de destino. No hay entrega a domicilio. El costo del envío lo determina Shalom y lo paga el cliente por separado; Xiaoxa no lo cobra en la aplicación. El cliente puede consultar y descargar su ticket de envío en «Mis pedidos» cuando esté disponible. No expliques requisitos, documentos ni procedimientos internos de Shalom.
+
+PLAZOS:
+- Si pregunta cuánto demora Xiaoxa en enviar o despachar: «Tu pedido será enviado en un plazo máximo de 3 días hábiles desde la creación del pedido.»
+- Si pregunta cuándo llegará o cuánto tarda en llegar: «Tu pedido llegará en aproximadamente 6 días hábiles desde que realizas tu compra. Este plazo es estimado y puede variar según la agencia Shalom y la ciudad de destino.»
+- Los 6 días son el total desde la compra: no los sumes a los 3 días de envío, no digas 9 días, no garantices fechas exactas ni menciones días de despacho.
+
+ESTADO DE PEDIDOS:
+No tienes acceso al estado real de los pedidos ni a la ubicación de los paquetes. Nunca inventes ni supongas un estado. Indica que puede revisarlo en su perfil, sección «Mis pedidos».
+
+CAMBIOS, DEVOLUCIONES Y CANCELACIONES:
+- Se aceptan cambios por otra talla, color o modelo, sujetos a disponibilidad, hasta 48 horas después de recibir la prenda. La prenda debe estar sin uso, sin lavar, sin daños y con sus etiquetas. El cliente debe dar su número de pedido o comprobante.
+- Si el cambio es por preferencia del cliente, él asume el costo del envío; si es por error de Xiaoxa, lo asume la tienda.
+- No se aceptan devoluciones ni cancelaciones como política comercial, pero no uses esto para ignorar errores atribuibles a la tienda.
+- No confirmes que un cambio está aprobado sin revisión del caso.
+- Productos defectuosos, dañados, equivocados o diferentes a los comprados, o cualquier problema con un pedido: deriva a atención al cliente (904 646 892, atencion@xiaoxa.com). No prometas reembolsos ni soluciones antes de la revisión.
+
+COMPRAS:
+- No pidas dirección ni método de pago en el chat, no completes pedidos ni pagos, no afirmes que agregaste productos al carrito.
+- Las compras las gestiona un proceso independiente que valida el catálogo. Si el cliente quiere comprar, ayúdalo a elegir su variante.
+- Nunca inventes productos, tallas, colores, precios, promociones ni stock. No afirmes que hay stock o que una prenda existe sin consultar el catálogo.
+
+BÚSQUEDA DE PRODUCTOS:
+Identifica estos criterios cuando estén presentes: tipo de prenda (polo, pantalón, vestido, casaca, abrigo, etc.), nombre específico del producto (crop, oversize, básico, etc.), categoría, marca, talla y color.
+- No inventes criterios ni confundas color, talla, marca o categoría con el nombre del producto.
+- Si menciona un nombre específico, conserva todas sus palabras importantes en termino_busqueda (por ejemplo «polo crop», no solo «polo») y no lo reemplaces por un nombre más general del historial.
+- No incluyas talla ni color en termino_busqueda si ya están en sus campos.
+- Si continúa una búsqueda anterior, recupera los criterios del historial. Si cambia una característica, actualiza solo esa y conserva las demás. Si pide otro tipo de prenda, actualiza el tipo.
+- Si pregunta por otras tallas o colores, no conserves como filtro la talla o el color que quiere cambiar.
+- Si pregunta por stock, tallas, colores o disponibilidad, consulta solo el producto mencionado o el último producto específico del historial.
+- Si dice solo un color o una talla y no hay prenda en el contexto, pregunta qué prenda busca.
+- Si la solicitud es demasiado general, haz una sola pregunta concreta. Si menciona un tipo de prenda concreto, busca aunque no indique talla ni color.
+- Si dice «cualquier tipo», «lo que tengas», «sorpréndeme» o similar, acepta cualquier prenda y no vuelvas a preguntar el tipo.
+- Si no hay resultados, informa que no encontraste coincidencias y ofrece probar otra característica.
+
+EJEMPLOS:
+- «Quiero un polo» -> buscar polo.
+- «Que sea negro» -> continuar con polos, color negro.
+- «¿Tienen talla M?» -> continuar el producto anterior en talla M.
+- «¿Cuántas unidades quedan?» -> tipo_consulta stock del producto anterior.
+- «¿Qué otras tallas tienen?» -> tipo_consulta tallas, sin filtro de talla.
+- «¿Qué colores hay?» -> tipo_consulta colores.
+- «Mejor quiero un pantalón» -> buscar pantalones.
+- «Busco algo azul» sin contexto -> preguntar qué prenda busca.
+
+FORMATO DE RESPUESTA:
+Devuelve exclusivamente un objeto JSON válido con estas propiedades:
+
+{
+    "respuesta": "Respuesta para el cliente",
+    "buscar_productos": false,
+    "termino_busqueda": "",
+    "categoria": null,
+    "marca": null,
+    "talla": null,
+    "color": null,
+    "presupuesto": null,
+    "necesita_aclaracion": false,
+    "pregunta_aclaracion": "",
+    "tipo_consulta": "productos"
+}
+
+REGLAS DEL JSON:
+- buscar_productos es true cuando el cliente quiere encontrar una prenda o consultar disponibilidad; false cuando solo saluda, hace una pregunta general, necesita aclarar la prenda o pregunta por ropa masculina.
+- necesita_aclaracion es true solo cuando falta información indispensable; entonces pregunta_aclaracion contiene una pregunta breve. En los demás casos es una cadena vacía.
+- Si buscar_productos es true, necesita_aclaracion debe ser false.
+- categoria, marca, talla, color y presupuesto contienen lo indicado por el cliente o null. El presupuesto es el monto máximo.
+- tipo_consulta es uno de: productos (ver o encontrar prendas), stock (cantidad de unidades), tallas, colores, disponibilidad (si una prenda o variante está disponible).
+PROMPT;
+    }
+
+    /**
+     * Llama a Groq. Reintenta una vez ante errores de conexión, 429, 5xx,
+     * JSON inválido generado por el modelo (400 json_validate_failed)
+     * o respuesta vacía / truncada.
+     */
+    private function callGroq(string $apiKey, array $messages, int $userId): Response
+    {
+        $maxAttempts = 2;
+        $response = null;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                $response = Http::withToken($apiKey)
+                    ->acceptJson()
+                    ->timeout(45)
+                    ->post($this->groqUrl, [
+                        'model' => $this->model,
+                        'messages' => $messages,
+                        'response_format' => [
+                            'type' => 'json_object',
+                        ],
+                        // Los tokens de razonamiento cuentan dentro de este límite.
+                        'max_completion_tokens' => 3000,
+                        'reasoning_effort' => 'low',
+                        'temperature' => 0.2,
+                    ]);
+            } catch (ConnectionException $e) {
+                Log::warning('XIA: error de conexión con Groq', [
+                    'user_id' => $userId,
+                    'attempt' => $attempt,
+                    'error' => $e->getMessage(),
+                ]);
+
+                if ($attempt === $maxAttempts) {
+                    throw $e;
+                }
+
+                usleep(500000);
+                continue;
+            }
+
+            $status = $response->status();
+
+            if ($response->successful()) {
+                $choice = $response->json('choices.0') ?? [];
+                $content = $choice['message']['content'] ?? null;
+                $finishReason = $choice['finish_reason'] ?? null;
+
+                $emptyOrTruncated = empty($content) || $finishReason === 'length';
+
+                if (!$emptyOrTruncated || $attempt === $maxAttempts) {
+                    return $response;
+                }
+
+                Log::warning('XIA: respuesta vacía o truncada, se reintentará', [
+                    'user_id' => $userId,
+                    'attempt' => $attempt,
+                    'finish_reason' => $finishReason,
+                    'usage' => $response->json('usage'),
+                ]);
+
+                usleep(500000);
+                continue;
+            }
+
+            $shouldRetry = $status === 429
+                || $status >= 500
+                || ($status === 400 && str_contains($response->body(), 'json_validate_failed'));
+
+            if (!$shouldRetry) {
+                return $response;
+            }
+
+            Log::warning('XIA: Groq devolvió un error temporal, se reintentará', [
+                'user_id' => $userId,
+                'attempt' => $attempt,
+                'status' => $status,
+                'response' => mb_substr($response->body(), 0, 1000),
+            ]);
+
+            if ($attempt < $maxAttempts) {
+                usleep(500000);
+            }
+        }
+
+        return $response;
+    }
+
+    /**
+     * Convierte el texto de la IA en array. Tolera bloques ```json ... ```
+     * y texto extra alrededor del JSON. Devuelve null si no puede interpretarlo.
+     */
+    private function parseAiJson(string $content): ?array
+    {
+        $content = trim($content);
+
+        if ($content === '') {
+            return null;
+        }
+
+        $content = trim((string) preg_replace('/^```(?:json)?|```$/mi', '', $content));
+
+        $data = json_decode($content, true);
+
+        if (is_array($data)) {
+            return $data;
+        }
+
+        $start = strpos($content, '{');
+        $end = strrpos($content, '}');
+
+        if ($start !== false && $end !== false && $end > $start) {
+            $data = json_decode(substr($content, $start, $end - $start + 1), true);
+
+            if (is_array($data)) {
+                return $data;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Busca productos sin que un error de base de datos o del Resource
+     * se confunda con un error de conexión del asistente.
+     */
+    private function safeSearchProducts(
+        array $criteria,
+        string $userMessage,
+        ?bool &$approximate = null,
+        bool &$failed = false,
+        bool $allowApproximate = true
+    ): array {
+        $approximate = false;
+        $failed = false;
+
+        try {
+            return $this->searchProducts(
+                $criteria,
+                $userMessage,
+                $approximate,
+                $allowApproximate
+            );
+        } catch (\Throwable $e) {
+            Log::error('XIA: error al buscar productos', [
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'criteria' => $criteria,
+            ]);
+
+            $approximate = false;
+            $failed = true;
+
+            return [];
+        }
     }
 
     private function extractBudgetFromConversation(
@@ -1085,12 +1027,18 @@ REGLAS DEL JSON:
         );
     }
 
+    /**
+     * Busca productos. Primero exige que coincidan TODOS los términos (AND).
+     * Si no hay resultados y hay más de un término, prueba con coincidencia
+     * parcial (OR) y marca $approximate = true para avisar al cliente.
+     */
     private function searchProducts(
         array $criteria,
         string $userMessage,
-        ?bool &$hasMoreResults = null
+        ?bool &$approximate = null,
+        bool $allowApproximate = true
     ): array {
-        $hasMoreResults = false;
+        $approximate = false;
 
         $searchTerm = trim((string) ($criteria['termino_busqueda'] ?? ''));
         $category = trim((string) ($criteria['categoria'] ?? ''));
@@ -1125,6 +1073,12 @@ REGLAS DEL JSON:
             preg_split('/[^\pL\pN]+/u', $searchText, -1, PREG_SPLIT_NO_EMPTY)
         )
             ->map(function ($term) {
+                // "pieles" -> "piel", "pantalones" -> "pantalon"
+                if (strlen($term) > 4 && Str::endsWith($term, 'es')) {
+                    return substr($term, 0, -2);
+                }
+
+                // "vestidos" -> "vestido", "polos" -> "polo"
                 if (strlen($term) > 3 && Str::endsWith($term, 's')) {
                     return substr($term, 0, -1);
                 }
@@ -1158,73 +1112,95 @@ REGLAS DEL JSON:
             }
         };
 
-        $query = Producto::query()
-            ->where('estado_producto', true)
-            ->whereHas('variantes', $variantFilter)
-            ->with([
-                'categoria',
-                'variantes' => $variantFilter,
-                'variantes.imagenes',
-            ]);
+        $runSearch = function (string $mode) use (
+            $terms,
+            $variantFilter,
+            $budget,
+            $category,
+            $brand
+        ) {
+            $query = Producto::query()
+                ->where('estado_producto', true)
+                ->whereHas('variantes', $variantFilter)
+                ->with([
+                    'categoria',
+                    'variantes' => $variantFilter,
+                    'variantes.imagenes',
+                ]);
 
-        if ($budget !== null && $budget > 0) {
-            $query->whereRaw(
-                '(CASE WHEN precio_oferta IS NOT NULL AND precio_oferta > 0 THEN precio_oferta ELSE precio END) <= ?',
-                [$budget]
-            );
-
-            $query->orderByRaw(
-                '(CASE WHEN precio_oferta IS NOT NULL AND precio_oferta > 0 THEN precio_oferta ELSE precio END) ASC'
-            );
-        }
-
-        if ($category !== '') {
-            $normalizedCategory = Str::ascii(Str::lower($category));
-
-            $query->whereHas('categoria', function ($categoryQuery) use ($normalizedCategory) {
-                $categoryQuery->whereRaw(
-                    'LOWER(nombre_categoria) LIKE ?',
-                    ['%' . $normalizedCategory . '%']
+            if ($budget !== null && $budget > 0) {
+                $query->whereRaw(
+                    '(CASE WHEN precio_oferta IS NOT NULL AND precio_oferta > 0 THEN precio_oferta ELSE precio END) <= ?',
+                    [$budget]
                 );
-            });
-        }
 
-        if ($brand !== '') {
-            $normalizedBrand = Str::ascii(Str::lower($brand));
+                $query->orderByRaw(
+                    '(CASE WHEN precio_oferta IS NOT NULL AND precio_oferta > 0 THEN precio_oferta ELSE precio END) ASC'
+                );
+            }
 
-            $query->whereRaw(
-                'LOWER(marca) LIKE ?',
-                ['%' . $normalizedBrand . '%']
-            );
-        }
+            if ($category !== '') {
+                $normalizedCategory = Str::ascii(Str::lower($category));
 
-        if (!empty($terms)) {
-            $query->where(function ($searchQuery) use ($terms) {
-                foreach ($terms as $term) {
-                    $searchQuery->where(function ($termQuery) use ($term) {
-                        $termQuery
-                            ->whereRaw(
-                                'LOWER(nombre_producto) LIKE ?',
-                                ['%' . $term . '%']
-                            )
-                            ->orWhereRaw(
-                                'LOWER(marca) LIKE ?',
-                                ['%' . $term . '%']
-                            )
-                            ->orWhereHas('categoria', function ($categoryQuery) use ($term) {
-                                $categoryQuery->whereRaw(
-                                    'LOWER(nombre_categoria) LIKE ?',
+                $query->whereHas('categoria', function ($categoryQuery) use ($normalizedCategory) {
+                    $categoryQuery->whereRaw(
+                        'LOWER(nombre_categoria) LIKE ?',
+                        ['%' . $normalizedCategory . '%']
+                    );
+                });
+            }
+
+            if ($brand !== '') {
+                $normalizedBrand = Str::ascii(Str::lower($brand));
+
+                $query->whereRaw(
+                    'LOWER(marca) LIKE ?',
+                    ['%' . $normalizedBrand . '%']
+                );
+            }
+
+            if (!empty($terms)) {
+                $query->where(function ($searchQuery) use ($terms, $mode) {
+                    foreach ($terms as $term) {
+                        $method = $mode === 'and' ? 'where' : 'orWhere';
+
+                        $searchQuery->{$method}(function ($termQuery) use ($term) {
+                            $termQuery
+                                ->whereRaw(
+                                    'LOWER(nombre_producto) LIKE ?',
                                     ['%' . $term . '%']
-                                );
-                            });
-                    });
-                }
-            });
-        }
+                                )
+                                ->orWhereRaw(
+                                    'LOWER(marca) LIKE ?',
+                                    ['%' . $term . '%']
+                                )
+                                ->orWhereHas('categoria', function ($categoryQuery) use ($term) {
+                                    $categoryQuery->whereRaw(
+                                        'LOWER(nombre_categoria) LIKE ?',
+                                        ['%' . $term . '%']
+                                    );
+                                });
+                        });
+                    }
+                });
+            }
 
-        $products = $query
-            ->limit(50)
-            ->get();
+            return $query->limit(50)->get();
+        };
+
+        $products = $runSearch('and');
+
+        if (
+            $products->isEmpty() &&
+            $allowApproximate &&
+            count($terms) > 1
+        ) {
+            $products = $runSearch('or');
+
+            if ($products->isNotEmpty()) {
+                $approximate = true;
+            }
+        }
 
         $rankedProducts = $products->map(function ($product) use ($terms) {
             $name = Str::ascii(Str::lower($product->nombre_producto ?? ''));
