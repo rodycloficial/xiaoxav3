@@ -268,8 +268,30 @@ class CheckoutController extends Controller
         return redirect()->route('checkout.index');
     }
 
-    public function index(ReservaStockService $reservas)
-    {
+    public function index(
+        Request $request,
+        ReservaStockService $reservas
+    ) {
+        $referenciasActivas = session()->get(
+            'checkout_referencias_activas',
+            []
+        );
+
+        if (
+            is_array($referenciasActivas) &&
+            !empty($referenciasActivas)
+        ) {
+            $resultado = app(PagoController::class)
+                ->sincronizarReserva($request, $reservas)
+                ->getData(true);
+
+            if (!empty($resultado['recargar'])) {
+                return redirect()->route('perfil.index', [
+                    'seccion' => 'pedidos',
+                ]);
+            }
+        }
+
         if (session()->has('carrito')) {
             $carrito = Carrito::firstOrCreate([
                 'id_usuario' => Auth::id(),
