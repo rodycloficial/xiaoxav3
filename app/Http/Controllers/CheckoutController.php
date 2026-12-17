@@ -203,7 +203,7 @@ class CheckoutController extends Controller
 
         session()->put(
             'checkout_snapshot_disponibles',
-            $idsSnapshot->all()
+            $idsDisponibles
         );
 
         return redirect()->route('checkout.index');
