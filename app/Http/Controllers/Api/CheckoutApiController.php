@@ -146,6 +146,18 @@ class CheckoutApiController extends Controller
             fn ($detalle) => (int) $detalle->id_variante
         );
 
+        $idsVariantesCheckout = collect($request->variantes_checkout)
+            ->pluck('id_variante')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $stockDisponibleVariantes =
+            $this->reservaStockService->obtenerStockDisponibleVariantes(
+                $idsVariantesCheckout
+            );
+
         $subtotal = 0;
         $items = [];
         $itemsHistoricos = [];
@@ -168,13 +180,17 @@ class CheckoutApiController extends Controller
             $producto = $variante?->producto;
             $cantidadActual = (int) $detalle->cantidad;
 
+            $stockDisponible = (int) (
+                $stockDisponibleVariantes[$idVariante] ?? 0
+            );
+
             if (
                 !$variante ||
                 !$producto ||
                 !$producto->estado_producto ||
                 $cantidadActual !== $cantidadEsperada ||
                 $cantidadActual <= 0 ||
-                (int) $variante->stock < $cantidadEsperada
+                $stockDisponible < $cantidadEsperada
             ) {
                 return response()->json([
                     'success' => false,
@@ -208,7 +224,7 @@ class CheckoutApiController extends Controller
 
             $itemsReserva[] = [
                 'id_variante' => $idVariante,
-                'cantidad' => $cantidadEsperada,
+                'cantidad' => $cantidadActual,
             ];
         }
 
@@ -218,6 +234,7 @@ class CheckoutApiController extends Controller
                 'message' => 'No tienes productos disponibles para comprar.',
             ], 422);
         }
+
         foreach ($items as &$item) {
             $item['title'] = 'Productos';
         }

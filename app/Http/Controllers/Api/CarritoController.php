@@ -99,12 +99,19 @@ class CarritoController extends Controller
                 );
             }
 
-            $detalle->setAttribute(
-                'disponible',
-                $producto
-                    && $producto->estado_producto
-                    && $stockDisponible >= (int) $detalle->cantidad
-            );
+            $productoActivo = $producto && $producto->estado_producto;
+            $cantidadActual = (int) $detalle->cantidad;
+
+            if ($productoActivo && $stockDisponible > 0) {
+                if ($cantidadActual > $stockDisponible) {
+                    $detalle->cantidad = $stockDisponible;
+                    $detalle->save();
+                }
+
+                $detalle->setAttribute('disponible', true);
+            } else {
+                $detalle->setAttribute('disponible', false);
+            }
         }
 
         return $carrito;
