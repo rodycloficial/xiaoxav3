@@ -232,6 +232,7 @@ class CarritoController extends Controller
         });
 
         $idsVariantesCarrito = collect($items)
+            ->filter(fn ($item) => $item['disponible'])
             ->keys()
             ->map(fn ($id) => (int) $id)
             ->values()
